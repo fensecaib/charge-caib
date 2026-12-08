@@ -57,6 +57,7 @@ import caib.charge.ui.theme.caibIsDark
 import caib.charge.ui.theme.caibPaletteColor
 import caib.charge.ui.theme.categoryContainerColor
 import caib.charge.ui.theme.categoryContentColor
+import caib.charge.ui.theme.accentIconColor
 import caib.charge.ui.theme.controlOutlineColor
 import caib.charge.ui.theme.paletteColor
 import caib.charge.ui.util.formatMoney
@@ -411,7 +412,7 @@ private fun BreakdownLegendRow(slice: UiNoteBreakdownSlice, selected: Boolean, o
                     Icons.Rounded.Check,
                     contentDescription = null,
                     modifier = Modifier.size(18.dp),
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = accentIconColor(),
                 )
                 Spacer(Modifier.size(8.dp))
             }

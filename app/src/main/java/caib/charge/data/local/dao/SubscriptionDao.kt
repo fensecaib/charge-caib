@@ -24,6 +24,9 @@ interface SubscriptionDao {
     @Query("SELECT * FROM subscription_projects WHERE id = :id")
     suspend fun getProjectRecord(id: Long): SubscriptionProjectEntity?
 
+    @Query("SELECT * FROM subscription_periods WHERE project_id = :projectId ORDER BY sort_order DESC LIMIT 1")
+    suspend fun getLastPeriod(projectId: Long): SubscriptionPeriodEntity?
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertProject(project: SubscriptionProjectEntity): Long
 

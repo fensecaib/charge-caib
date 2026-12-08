@@ -38,6 +38,8 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -88,8 +90,10 @@ internal fun EntryLaunchOverlay(
     val navigationBottom = WindowInsets.navigationBars.getBottom(density)
     val actionColor = MaterialTheme.colorScheme.tertiary
     val destinationColor = MaterialTheme.colorScheme.background
-    val seedRadius = with(density) { 28.dp.toPx() }
-    val fabCenterOffset = with(density) { 40.dp.toPx() }
+    val seedRadius = with(density) { (SakuDockLayoutTokens.ActionSize / 2).toPx() }
+    val fabCenterOffset = with(density) { (SakuDockLayoutTokens.Height / 2).toPx() }
+    val fabEndOffset = with(density) { (SakuDockLayoutTokens.OuterPadding + SakuDockLayoutTokens.ActionSize / 2).toPx() }
+    val layoutDirection = LocalLayoutDirection.current
     val contentTravel = with(density) { 6.dp.toPx() }
 
     LaunchedEffect(sessionId, previewPlaced) {
@@ -129,7 +133,7 @@ internal fun EntryLaunchOverlay(
     ) {
         Canvas(Modifier.fillMaxSize().testTag("entry_launch_surface")) {
             val center = Offset(
-                x = size.width / 2f,
+                x = if (layoutDirection == LayoutDirection.Rtl) fabEndOffset else size.width - fabEndOffset,
                 y = size.height - navigationBottom.toFloat() - fabCenterOffset,
             )
             val farthestX = maxOf(center.x, size.width - center.x)
@@ -218,7 +222,7 @@ internal fun EntryReturnOverlay(
     val navigationBottomPadding = with(density) { navigationBottom.toDp() }
     val actionColor = MaterialTheme.colorScheme.tertiary
     val destinationColor = MaterialTheme.colorScheme.background
-    val seedRadius = with(density) { 28.dp.toPx() }
+    val seedRadius = with(density) { (SakuDockLayoutTokens.ActionSize / 2).toPx() }
 
     LaunchedEffect(sessionId) {
         // Latch the first ready signal for this session. Later IME inset jitter must not cancel and
@@ -292,10 +296,13 @@ internal fun EntryReturnOverlay(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(bottom = navigationBottomPadding),
-                contentAlignment = Alignment.BottomCenter,
+                    .padding(
+                        bottom = navigationBottomPadding,
+                        end = SakuDockLayoutTokens.OuterPadding + SakuDockLayoutTokens.ActionSize / 2 - SakuDockLayoutTokens.Height / 2,
+                    ),
+                contentAlignment = Alignment.BottomEnd,
             ) {
-                Canvas(Modifier.size(80.dp).testTag("entry_return_endpoint")) {
+                Canvas(Modifier.size(SakuDockLayoutTokens.Height).testTag("entry_return_endpoint")) {
                     drawCircle(
                         color = actionColor,
                         radius = seedRadius * (1f + 0.32f * state.pulse.value),

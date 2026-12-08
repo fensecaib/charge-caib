@@ -282,6 +282,7 @@ internal fun SubscriptionAppearanceEditor(
     }
     if (discard) AlertDialog(
         onDismissRequest = { if (!busy) discard = false },
+        shape = RoundedCornerShape(10.dp),
         title = { Text("放弃外观修改？", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface) },
         text = { Text("尚未保存的图标和识别色将不会保留。", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) },
         confirmButton = { CaibTextButton(onClick = { if (!busy) { discard = false; onBack() } }, enabled = !busy) { Text("放弃修改") } },

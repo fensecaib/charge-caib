@@ -9,16 +9,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.dp
 import caib.charge.ui.components.caibOutlinedTextFieldColors
 import caib.charge.ui.theme.caibExpenseContent
-import caib.charge.ui.theme.caibIsDark
+import caib.charge.ui.theme.caibFieldContainerColor
 
 /** Caib's primary/error roles are soft fills in light mode, not small-text colors. */
 @Composable
 internal fun subscriptionErrorContentColor() = MaterialTheme.colorScheme.caibExpenseContent
 
 @Composable
-internal fun subscriptionFieldContainerColor() = MaterialTheme.colorScheme.let {
-    if (it.caibIsDark) it.surfaceVariant else it.surfaceContainerLow
-}
+internal fun subscriptionFieldContainerColor() = caibFieldContainerColor()
 
 @Composable
 internal fun subscriptionOutlinedButtonColors() = ButtonDefaults.outlinedButtonColors(

@@ -1,6 +1,7 @@
 package caib.charge.ui.subscription
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,12 +34,13 @@ import caib.charge.ui.components.SakuCtaButton
 import caib.charge.ui.components.SakuSegmentedControl
 import caib.charge.ui.components.SakuTopBar
 import java.math.BigDecimal
+import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 
 private enum class PeriodEntryMethod(val label: String) {
-    START_DURATION("开始日＋时长"), END_DURATION("到期日＋时长"), END_DATE("到期日"),
+    START_DURATION("开始日＋时长"), END_DURATION("到期日＋时长"), END_DATE("起止日期"),
 }
 
 @Composable
@@ -55,12 +57,16 @@ fun SubscriptionEditorScreen(
     onClearError: () -> Unit = {},
     onDeletePeriod: (() -> Unit)? = null,
 ) {
-    val existing = remember(project?.id, periodId) { project?.periods?.firstOrNull { it.id == periodId } }
-    val index = remember(project?.id, periodId) { project?.periods?.indexOfFirst { it.id == periodId } ?: -1 }
-    val previousEnd = if (mode == SubscriptionEditorMode.RENEW) project?.periods?.lastOrNull()?.endDate
-        else project?.periods?.getOrNull(index - 1)?.endDate
+    val renewing = mode == SubscriptionEditorMode.RENEW
+    val lastPeriod = if (renewing) project?.periods?.lastOrNull() else null
+    val index = remember(project?.periods, periodId) {
+        if (periodId == null) -1 else project?.periods?.indexOfFirst { it.id == periodId } ?: -1
+    }
+    val existing = project?.periods?.getOrNull(index)
+    val previousEnd = if (renewing) lastPeriod?.endDate else project?.periods?.getOrNull(index - 1)?.endDate
     val nextStart = if (mode == SubscriptionEditorMode.EDIT_PERIOD) project?.periods?.getOrNull(index + 1)?.startDate else null
-    val initialDuration = existing?.duration ?: if (mode == SubscriptionEditorMode.RENEW) project?.periods?.lastOrNull()?.duration else null
+    val initialDuration = existing?.duration ?: lastPeriod?.duration
+    val canPickStart = !busy && (!renewing || previousEnd != SubscriptionLimits.MAX_DATE)
     val seedDuration = remember(initialDuration, existing) {
         initialDuration ?: existing?.let {
             SubscriptionDuration(ChronoUnit.DAYS.between(it.startDate, it.endDate).toInt(), SubscriptionDurationUnit.DAY)
@@ -156,10 +162,7 @@ fun SubscriptionEditorScreen(
                     else duration?.takeIf { SubscriptionRules.matchesDuration(start, end, it) }
                 val draft = SubscriptionPeriodDraft(start, end, savedDuration, amount, note)
                 SubscriptionRules.validatePeriod(draft)
-                if (previousEnd != null) {
-                    if (mode == SubscriptionEditorMode.RENEW) require(start == previousEnd) { "开始日须衔接上一期到期日" }
-                    else require(start >= previousEnd) { "本期与上一期重叠" }
-                }
+                if (previousEnd != null) SubscriptionRules.validatePeriodStart(start, previousEnd)
                 if (nextStart != null) require(end <= nextStart) { "本期与下一期重叠" }
                 SubscriptionEditorInput(name.trim(), "", draft)
             }
@@ -167,7 +170,7 @@ fun SubscriptionEditorScreen(
         result.onSuccess { keyboard?.hide(); onSave(it) }.onFailure { localError = it.message ?: "请检查填写内容" }
     }
 
-    Column(modifier.fillMaxSize().imePadding().testTag("subscription-editor-screen")) {
+    Column(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).imePadding().testTag("subscription-editor-screen")) {
         SakuTopBar(
             title = when (mode) { SubscriptionEditorMode.NEW -> "新建订阅"; SubscriptionEditorMode.RENEW -> "新增第 ${(project?.periods?.size ?: 0) + 1} 期"; SubscriptionEditorMode.EDIT_PERIOD -> "编辑第 ${index + 1} 期"; SubscriptionEditorMode.EDIT_PROJECT -> "编辑订阅" },
             onBack = { requestBack() },
@@ -201,25 +204,28 @@ fun SubscriptionEditorScreen(
                     SakuSegmentedControl(
                         items = methods, selectedItem = method, enabled = !busy,
                         onItemSelected = { selected ->
-                            if (method == PeriodEntryMethod.END_DATE && selected != PeriodEntryMethod.END_DATE && start != null && end != null && end > start) {
-                                val consistent = duration?.let { value ->
-                                    SubscriptionRules.matchesDuration(start, end, value)
-                                } == true
-                                if (!consistent) {
-                                    durationValue = ChronoUnit.DAYS.between(start, end).toString()
-                                    unitName = SubscriptionDurationUnit.DAY.name
+                            clearError()
+                            if (method == PeriodEntryMethod.END_DATE && selected != PeriodEntryMethod.END_DATE && start != null) {
+                                if (end != null && end > start) {
+                                    val consistent = duration?.let { value ->
+                                        SubscriptionRules.matchesDuration(start, end, value)
+                                    } == true
+                                    if (!consistent) {
+                                        durationValue = ChronoUnit.DAYS.between(start, end).toString()
+                                        unitName = SubscriptionDurationUnit.DAY.name
+                                    }
+                                    calculationFailed = false
+                                } else if (renewing) {
+                                    calculate(anchor = start)
                                 }
-                                calculationFailed = false
                             }
                             methodName = selected.name
-                            clearError()
                         },
                         itemLabel = {
                             when {
                                 methods.size == 3 && it == PeriodEntryMethod.START_DURATION -> "开始＋时长"
                                 methods.size == 3 && it == PeriodEntryMethod.END_DURATION -> "到期＋时长"
-                                mode == SubscriptionEditorMode.RENEW && it == PeriodEntryMethod.START_DURATION -> "持续时长"
-                                mode == SubscriptionEditorMode.EDIT_PERIOD && it == PeriodEntryMethod.END_DATE -> "起止日期"
+                                renewing && it == PeriodEntryMethod.START_DURATION -> "持续时长"
                                 else -> it.label
                             }
                         },
@@ -229,14 +235,14 @@ fun SubscriptionEditorScreen(
                 }
                 if (method == PeriodEntryMethod.END_DATE) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SubscriptionDateField("开始日", start, enabled = !busy && mode != SubscriptionEditorMode.RENEW, onClick = { keyboard?.hide(); dateTarget = "start" }, Modifier.weight(1f).testTag("subscription-start-date"))
+                        SubscriptionDateField("开始日", start, enabled = canPickStart, onClick = { keyboard?.hide(); dateTarget = "start" }, Modifier.weight(1f).testTag("subscription-start-date"))
                         SubscriptionDateField("到期日", end, enabled = !busy, onClick = { keyboard?.hide(); dateTarget = "end" }, Modifier.weight(1f).testTag("subscription-end-date"))
                     }
                 } else {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         val endAnchor = method == PeriodEntryMethod.END_DURATION
                         SubscriptionDateField(if (endAnchor) "到期日" else "开始日", if (endAnchor) end else start,
-                            enabled = !busy && (endAnchor || mode != SubscriptionEditorMode.RENEW), onClick = { keyboard?.hide(); dateTarget = if (endAnchor) "end" else "start" },
+                            enabled = if (endAnchor) !busy else canPickStart, onClick = { keyboard?.hide(); dateTarget = if (endAnchor) "end" else "start" },
                             modifier = Modifier.weight(1.65f).testTag(if (endAnchor) "subscription-end-date" else "subscription-start-date"))
                         OutlinedTextField(
                             durationValue, { if (it.length <= 10) { durationValue = it; calculate(value = it) } },
@@ -257,14 +263,26 @@ fun SubscriptionEditorScreen(
                         }
                     }
                 }
+                if (renewing && previousEnd != null) {
+                    Text(
+                        "上一期于 ${subscriptionDate(previousEnd)} 到期。开始日可选当天或之后。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 SakuCard(Modifier.fillMaxWidth(), containerColor = MaterialTheme.colorScheme.primaryContainer) {
                     Column(Modifier.fillMaxWidth().padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            CaibTextButton(onClick = { keyboard?.hide(); dateTarget = "correct-start" }, enabled = !busy && mode != SubscriptionEditorMode.RENEW, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onPrimaryContainer), modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(start?.let(::subscriptionDate) ?: "开始日", Modifier.testTag("subscription-preview-start-text"), fontSize = 12.sp) }
+                            CaibTextButton(onClick = { keyboard?.hide(); dateTarget = if (renewing) "start" else "correct-start" }, enabled = canPickStart, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onPrimaryContainer), modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(start?.let(::subscriptionDate) ?: "开始日", Modifier.testTag("subscription-preview-start-text"), fontSize = 12.sp) }
                             Text("→", fontSize = 12.sp)
                             CaibTextButton(onClick = { keyboard?.hide(); dateTarget = "correct-end" }, enabled = !busy, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onPrimaryContainer), modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(end?.let(::subscriptionDate) ?: "到期日", Modifier.testTag("subscription-preview-end-text"), fontSize = 12.sp) }
                         }
-                        Text(if (start != null && end != null && end > start) "${ChronoUnit.DAYS.between(start, end)} 天 · 到期日当天失效" else "到期日须晚于开始日", fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 4.dp).testTag("subscription-period-preview"))
+                        val preview = when {
+                            method != PeriodEntryMethod.END_DATE && calculationFailed -> "请检查持续时长及日期范围"
+                            start != null && end != null && end > start -> "${ChronoUnit.DAYS.between(start, end)} 天 · 到期日当天失效"
+                            else -> "到期日须晚于开始日"
+                        }
+                        Text(preview, fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 4.dp).testTag("subscription-period-preview"))
                     }
                 }
                 if (mode == SubscriptionEditorMode.EDIT_PERIOD && (previousEnd != null || nextStart != null)) {
@@ -290,32 +308,45 @@ fun SubscriptionEditorScreen(
     }
     if (deletePeriodOpen && onDeletePeriod != null && existing != null) AlertDialog(
         onDismissRequest = { if (!busy) deletePeriodOpen = false },
-        title = { Text(if (project?.periods?.size == 1) "删除最后一期及订阅？" else "删除第 ${index + 1} 期？") },
+        shape = RoundedCornerShape(10.dp),
+        title = { Text(if (project.periods.size == 1) "删除最后一期及订阅？" else "删除第 ${index + 1} 期？") },
         text = {
-            Text(if (project?.periods?.size == 1) "这是唯一一期，将同时删除“${project.name}”。"
+            Text(if (project.periods.size == 1) "这是唯一一期，将同时删除“${project.name}”。"
                 else "将删除 ${subscriptionDate(existing.startDate)} — ${subscriptionDate(existing.endDate)} 的记录。其他周期的日期和费用保持不变。")
         },
         confirmButton = { CaibTextButton(onClick = { if (!busy) { deletePeriodOpen = false; onDeletePeriod() } }, enabled = !busy) { Text("删除", color = subscriptionErrorContentColor()) } },
         dismissButton = { CaibTextButton(onClick = { deletePeriodOpen = false }, enabled = !busy) { Text("取消") } },
     )
     if (discard) AlertDialog(
-        onDismissRequest = { discard = false }, title = { Text("放弃修改？") }, text = { Text("本次填写的内容尚未保存。") },
+        onDismissRequest = { discard = false }, shape = RoundedCornerShape(10.dp), title = { Text("放弃修改？") }, text = { Text("本次填写的内容尚未保存。") },
         confirmButton = { CaibTextButton(onClick = { discard = false; keyboard?.hide(); onBack() }) { Text("放弃修改") } },
         dismissButton = { CaibTextButton(onClick = { discard = false }) { Text("继续编辑") } },
     )
     dateTarget?.let { target ->
+        val pickingStart = target.endsWith("start")
+        val firstDate = when {
+            !renewing -> SubscriptionLimits.MIN_DATE
+            pickingStart -> previousEnd ?: SubscriptionLimits.MIN_DATE
+            else -> start?.plusDays(1)?.coerceAtMost(SubscriptionLimits.MAX_DATE) ?: SubscriptionLimits.MIN_DATE
+        }
+        val lastDate = if (renewing && pickingStart) SubscriptionLimits.MAX_DATE.minusDays(1) else SubscriptionLimits.MAX_DATE
+        if (firstDate > lastDate) return@let
         SubscriptionDateDialog(
-            initialDate = (if (target.endsWith("start")) start else end) ?: today,
-            title = if (target.endsWith("start")) "选择开始日" else "选择到期日",
+            initialDate = (if (pickingStart) start else end) ?: today,
+            title = if (pickingStart) "选择开始日" else "选择到期日",
+            firstDate = firstDate,
+            lastDate = lastDate,
             onDismiss = { dateTarget = null },
-            onConfirm = { selected ->
+            onConfirm = confirm@{ selected ->
+                dateTarget = null
+                if (renewing && pickingStart && selected == start) return@confirm
                 clearError()
-                if (target.endsWith("start")) startText = selected.toString() else endText = selected.toString()
+                if (pickingStart) startText = selected.toString() else endText = selected.toString()
                 calculationFailed = false
                 if (!target.startsWith("correct") && method != PeriodEntryMethod.END_DATE) calculate(anchor = selected)
                 if (target.startsWith("correct") && method != PeriodEntryMethod.END_DATE) {
-                    val correctedStart = if (target.endsWith("start")) selected else start
-                    val correctedEnd = if (target.endsWith("end")) selected else end
+                    val correctedStart = if (pickingStart) selected else start
+                    val correctedEnd = if (pickingStart) end else selected
                     if (correctedStart != null && correctedEnd != null && correctedEnd > correctedStart) {
                         val consistent = duration?.let { value ->
                             SubscriptionRules.matchesDuration(correctedStart, correctedEnd, value)
@@ -326,7 +357,6 @@ fun SubscriptionEditorScreen(
                         }
                     }
                 }
-                dateTarget = null
             },
         )
     }
@@ -334,7 +364,7 @@ fun SubscriptionEditorScreen(
 
 @Composable
 private fun SubscriptionDateField(label: String, date: LocalDate?, enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    OutlinedButton(onClick = onClick, enabled = enabled, colors = subscriptionOutlinedButtonColors(), border = subscriptionFieldBorder(enabled), modifier = modifier.heightIn(min = 56.dp).semantics { contentDescription = "$label：${date?.toString().orEmpty()}${if (!enabled) "，与相邻周期衔接" else ""}" }, shape = RoundedCornerShape(10.dp), contentPadding = PaddingValues(6.dp)) {
+    OutlinedButton(onClick = onClick, enabled = enabled, colors = subscriptionOutlinedButtonColors(), border = subscriptionFieldBorder(enabled), modifier = modifier.heightIn(min = 56.dp).semantics { contentDescription = "$label：${date?.toString().orEmpty()}" }, shape = RoundedCornerShape(10.dp), contentPadding = PaddingValues(6.dp)) {
         Column(Modifier.weight(1f), horizontalAlignment = Alignment.Start) {
             Text(label, fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(date?.let(::subscriptionDate) ?: "选择日期", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface, textAlign = TextAlign.Start)
@@ -345,13 +375,39 @@ private fun SubscriptionDateField(label: String, date: LocalDate?, enabled: Bool
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun SubscriptionDateDialog(initialDate: LocalDate, title: String, onDismiss: () -> Unit, onConfirm: (LocalDate) -> Unit) {
+internal fun SubscriptionDateDialog(
+    initialDate: LocalDate,
+    title: String,
+    onDismiss: () -> Unit,
+    onConfirm: (LocalDate) -> Unit,
+    firstDate: LocalDate = SubscriptionLimits.MIN_DATE,
+    lastDate: LocalDate = SubscriptionLimits.MAX_DATE,
+) {
+    val yearRange = firstDate.year..lastDate.year
+    val selectableDates = remember(firstDate, lastDate) {
+        val firstMillis = firstDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        val lastMillis = lastDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        object : SelectableDates {
+            override fun isSelectableYear(year: Int) = year in yearRange
+            override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis in firstMillis..lastMillis
+        }
+    }
     val state = rememberDatePickerState(
-        initialSelectedDateMillis = initialDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
-        yearRange = SubscriptionLimits.MIN_DATE.year..SubscriptionLimits.MAX_DATE.year,
+        initialSelectedDateMillis = initialDate.coerceIn(firstDate, lastDate).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+        yearRange = yearRange,
+        selectableDates = selectableDates,
     )
     DatePickerDialog(onDismissRequest = onDismiss,
-        confirmButton = { CaibTextButton(onClick = { state.selectedDateMillis?.let { onConfirm(java.time.Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate()) } }, enabled = state.selectedDateMillis != null) { Text("确定") } },
+        confirmButton = {
+            CaibTextButton(
+                onClick = {
+                    state.selectedDateMillis?.takeIf(selectableDates::isSelectableDate)?.let { selected ->
+                        onConfirm(Instant.ofEpochMilli(selected).atZone(ZoneOffset.UTC).toLocalDate())
+                    }
+                },
+                enabled = state.selectedDateMillis?.let(selectableDates::isSelectableDate) == true,
+            ) { Text("确定") }
+        },
         dismissButton = { CaibTextButton(onClick = onDismiss) { Text("取消") } },
     ) { DatePicker(state = state, colors = subscriptionDatePickerColors(), title = { Text(title, Modifier.padding(24.dp, 16.dp), fontSize = 14.sp) }) }
 }

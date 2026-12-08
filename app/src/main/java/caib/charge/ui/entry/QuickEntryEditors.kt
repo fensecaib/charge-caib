@@ -194,6 +194,7 @@ fun QuickAmountEditorOverlay(
     if (showDiscardConfirm) {
         AlertDialog(
             onDismissRequest = { showDiscardConfirm = false },
+            shape = RoundedCornerShape(10.dp),
             title = { Text("放弃金额修改？") },
             text = { Text("尚未保存的金额或日期将不会保留。") },
             confirmButton = {

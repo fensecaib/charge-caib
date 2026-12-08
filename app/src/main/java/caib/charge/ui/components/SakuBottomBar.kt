@@ -1,7 +1,6 @@
 package caib.charge.ui.components
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -19,7 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ListAlt
 import androidx.compose.material.icons.rounded.Add
@@ -40,7 +39,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
@@ -51,8 +49,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.testTag
+import caib.charge.ui.theme.caibIsDark
+import caib.charge.ui.theme.ctaStrokeColor
 
-/** Stable product tabs shown around the central entry action. */
+/** Stable product tabs in the navigation capsule. Entry remains a separate action. */
 enum class SakuBottomTab(
     val label: String,
     val icon: ImageVector,
@@ -65,10 +65,9 @@ enum class SakuBottomTab(
 }
 
 /**
- * Saku root navigation: two tabs, a warm entry action, then two tabs.
- *
- * The visible bar is exactly 80dp high. System navigation-bar space is added below it,
- * inside the same surface, so the host does not need to add another navigation inset.
+ * Floating navigation capsule and a separate trailing entry action.
+ * The transparent 80dp overlay does not reserve space in the page viewport.
+ * Only the capsule and action paint a surface; gaps leave underlying content visible.
  */
 @Composable
 fun SakuBottomBar(
@@ -78,27 +77,35 @@ fun SakuBottomBar(
     modifier: Modifier = Modifier,
     entryEnabled: Boolean = true,
 ) {
-    val topShape = RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp)
-    Surface(
-        modifier = modifier.fillMaxWidth().testTag("saku_bottom_bar"),
-        shape = topShape,
-        color = MaterialTheme.colorScheme.surface,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        tonalElevation = 0.dp,
-        shadowElevation = 2.dp,
-    ) {
-        Column(Modifier.navigationBarsPadding()) {
-            Row(
-                modifier = Modifier.fillMaxWidth().height(80.dp).padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
+    val isDark = MaterialTheme.colorScheme.caibIsDark
+    Column(modifier.fillMaxWidth().testTag("saku_bottom_bar").navigationBarsPadding()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().height(SakuDockLayoutTokens.Height)
+                .padding(horizontal = SakuDockLayoutTokens.OuterPadding),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(SakuDockLayoutTokens.ActionGap),
+        ) {
+            Surface(
+                modifier = Modifier.weight(1f).height(SakuDockLayoutTokens.CapsuleHeight)
+                    .testTag("navigation_capsule"),
+                shape = CircleShape,
+                color = if (isDark) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                tonalElevation = 0.dp,
+                shadowElevation = if (isDark) 3.dp else 4.dp,
             ) {
-                SakuBottomTabItem(SakuBottomTab.DETAIL, selectedTab, onTabSelected, Modifier.weight(1f))
-                SakuBottomTabItem(SakuBottomTab.CHART, selectedTab, onTabSelected, Modifier.weight(1f))
-                EntryAction(onEntryClick, entryEnabled)
-                SakuBottomTabItem(SakuBottomTab.DISCOVER, selectedTab, onTabSelected, Modifier.weight(1f))
-                SakuBottomTabItem(SakuBottomTab.PROFILE, selectedTab, onTabSelected, Modifier.weight(1f))
+                Row(
+                    Modifier.padding(horizontal = SakuDockLayoutTokens.CapsulePadding)
+                        .selectableGroup().liquidDockSelection(selectedTab),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    SakuBottomTab.entries.forEach { tab ->
+                        SakuBottomTabItem(tab, selectedTab, onTabSelected, Modifier.weight(1f))
+                    }
+                }
             }
+            EntryAction(onEntryClick, entryEnabled)
         }
     }
 }
@@ -119,10 +126,9 @@ private fun SakuBottomTabItem(
     Column(
         modifier = modifier
             .fillMaxHeight()
-            .padding(horizontal = 2.dp, vertical = 6.dp)
+            .padding(horizontal = SakuDockLayoutTokens.ItemHorizontalPadding, vertical = SakuDockLayoutTokens.ItemVerticalPadding)
             .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+            .clip(CircleShape)
             .testTag(tab.testTag)
             .selectable(
                 selected = selected,
@@ -144,7 +150,7 @@ private fun SakuBottomTabItem(
             text = tab.label,
             style = MaterialTheme.typography.labelMedium,
             color = foreground,
-            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -170,8 +176,9 @@ private fun EntryAction(
         },
         label = "entry_fab_press",
     )
+    val isDark = MaterialTheme.colorScheme.caibIsDark
     Box(
-        modifier = Modifier.width(64.dp).fillMaxHeight(),
+        modifier = Modifier.width(SakuDockLayoutTokens.ActionSize).fillMaxHeight(),
         contentAlignment = Alignment.Center,
     ) {
         Surface(
@@ -179,7 +186,7 @@ private fun EntryAction(
             enabled = enabled,
             interactionSource = interactionSource,
             modifier = Modifier
-                .size(56.dp)
+                .size(SakuDockLayoutTokens.ActionSize)
                 .graphicsLayer {
                     scaleX = scale.value
                     scaleY = scale.value
@@ -192,7 +199,8 @@ private fun EntryAction(
             shape = CircleShape,
             color = MaterialTheme.colorScheme.tertiary,
             contentColor = MaterialTheme.colorScheme.onTertiary,
-            shadowElevation = 3.dp,
+            border = if (isDark) null else BorderStroke(1.dp, ctaStrokeColor()),
+            shadowElevation = if (isDark) 3.dp else 4.dp,
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(

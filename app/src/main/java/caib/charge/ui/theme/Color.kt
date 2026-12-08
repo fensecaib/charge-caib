@@ -8,9 +8,10 @@ import androidx.compose.ui.graphics.compositeOver
 
 val CaibCyan = Color(0xFF7DD3E8)
 val CaibCyanDeep = Color(0xFF5BC4E0)
-val CaibCyanSoft = Color(0xFFE8F7FC)
+val CaibCyanSoft = Color(0xFFE7F4F8)
 val CaibYellow = Color(0xFFF9D85A)
 val CaibYellowDeep = Color(0xFFF0C830)
+val CaibYellowStroke = Color(0xFFE8C640)
 val CaibPink = Color(0xFFFFB7C5)
 val CaibInk = Color(0xFF2C4A5A)
 val CaibInkSoft = Color(0xFF536C78)
@@ -19,9 +20,13 @@ val CaibCard = Color(0xFFFFFFFF)
 val CaibField = Color(0xFFFAFCFF)
 val CaibPanel = Color(0xFFF7FAFB)
 val CaibOutline = Color(0x1F2C4A5A)
+val CaibHairlineLight = Color(0x142C4A5A)
 val CaibSuccess = Color(0xFF2E8B65)
+val CaibStatusDotLight = Color(0xFF4ADE80)
 val CaibExpense = Color(0xFFE86E7C)
 val CaibIncome = CaibCyanDeep
+val CaibSubscriptionNoteLight = Color(0xFF66717D)
+val CaibSubscriptionNoteDark = Color(0xFF8D97A3)
 
 // User-approved OLED study: 06 / near-black quiet blue. Light tokens stay unchanged.
 val CaibDarkBackground = Color(0xFF050607)
@@ -98,7 +103,7 @@ internal fun ColorScheme.caibPaletteContainer(lightColor: Color, lightAlpha: Flo
         if (caibIsDark) it.compositeOver(surface) else it
     }
 
-internal val ColorScheme.caibIncome: Color get() = if (caibIsDark) QuietBlue.income else primary
+internal val ColorScheme.caibIncome: Color get() = if (caibIsDark) QuietBlue.income else CaibCyanDeep
 internal val ColorScheme.caibExpense: Color get() = if (caibIsDark) QuietBlue.expense else error
 internal val ColorScheme.caibIncomeContainer: Color get() = if (caibIsDark) secondaryContainer else primaryContainer
 internal val ColorScheme.caibExpenseContainer: Color get() = if (caibIsDark) QuietBlue.expenseContainer else errorContainer
@@ -107,6 +112,13 @@ internal val ColorScheme.caibExpenseContent: Color get() = if (caibIsDark) caibE
 internal val ColorScheme.caibSuccess: Color get() = if (caibIsDark) QuietBlue.income else CaibSuccess
 internal val ColorScheme.caibSuccessContent: Color get() = if (caibIsDark) QuietBlue.onIncome else Color.White
 internal val ColorScheme.caibControlOutline: Color get() = if (caibIsDark) outline else outlineVariant
+internal val ColorScheme.caibSelectionOutline: Color get() = if (caibIsDark) primary else outline
+internal val ColorScheme.caibFieldContainer: Color get() = if (caibIsDark) surfaceVariant else surfaceContainerLow
+internal val ColorScheme.caibAccentIcon: Color get() = if (caibIsDark) primary else CaibCyanDeep
+internal val ColorScheme.caibHairline: Color get() = if (caibIsDark) outlineVariant else CaibHairlineLight
+internal val ColorScheme.caibCtaStroke: Color get() = if (caibIsDark) outline else CaibYellowStroke
+internal val ColorScheme.caibPrimaryStroke: Color get() = if (caibIsDark) outline else CaibCyanDeep
+internal val ColorScheme.caibStatusDot: Color get() = if (caibIsDark) QuietBlue.income else CaibStatusDotLight
 internal fun ColorScheme.caibMuted(lightAlpha: Float = 1f): Color =
     onSurfaceVariant.copy(alpha = if (caibIsDark) 1f else lightAlpha)
 
@@ -128,6 +140,15 @@ internal fun ColorScheme.caibMuted(lightAlpha: Float = 1f): Color =
 @Composable fun successColor(): Color = MaterialTheme.colorScheme.caibSuccess
 @Composable fun successContentColor(): Color = MaterialTheme.colorScheme.caibSuccessContent
 @Composable fun controlOutlineColor(): Color = MaterialTheme.colorScheme.caibControlOutline
+@Composable internal fun selectionOutlineColor(): Color = MaterialTheme.colorScheme.caibSelectionOutline
+@Composable fun caibFieldContainerColor(): Color = MaterialTheme.colorScheme.caibFieldContainer
+@Composable fun accentIconColor(): Color = MaterialTheme.colorScheme.caibAccentIcon
+@Composable fun hairlineColor(): Color = MaterialTheme.colorScheme.caibHairline
+@Composable fun ctaStrokeColor(): Color = MaterialTheme.colorScheme.caibCtaStroke
+@Composable fun primaryStrokeColor(): Color = MaterialTheme.colorScheme.caibPrimaryStroke
+@Composable fun statusDotColor(): Color = MaterialTheme.colorScheme.caibStatusDot
+@Composable fun caibSubscriptionNoteColor(): Color =
+    if (MaterialTheme.colorScheme.caibIsDark) CaibSubscriptionNoteDark else CaibSubscriptionNoteLight
 @Composable fun mutedColor(lightAlpha: Float = 1f): Color = MaterialTheme.colorScheme.caibMuted(lightAlpha)
 @Composable fun overlayScrimColor(): Color = MaterialTheme.colorScheme.let {
     if (it.caibIsDark) it.scrim.copy(alpha = 0.66f) else Color(0x522C4A5A)

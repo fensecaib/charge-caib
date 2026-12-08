@@ -1,9 +1,13 @@
 package caib.charge.ui.components
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,21 +35,31 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import caib.charge.ui.theme.controlOutlineColor
 import caib.charge.ui.theme.caibIsDark
+import caib.charge.ui.theme.ctaStrokeColor
+import caib.charge.ui.theme.hairlineColor
 import caib.charge.ui.theme.mutedColor
+import caib.charge.ui.theme.primaryStrokeColor
+import caib.charge.ui.theme.selectionOutlineColor
 
 private val SakuCorner = RoundedCornerShape(10.dp)
 
@@ -64,7 +78,14 @@ fun CaibSnackbarHost(hostState: SnackbarHostState, modifier: Modifier = Modifier
                 dismissActionContentColor = colors.onSurfaceVariant,
             )
         } else {
-            Snackbar(snackbarData = data)
+            Snackbar(
+                snackbarData = data,
+                shape = SakuCorner,
+                containerColor = colors.inverseSurface,
+                contentColor = colors.inverseOnSurface,
+                actionColor = colors.tertiary,
+                dismissActionContentColor = colors.inverseOnSurface,
+            )
         }
     }
 }
@@ -116,11 +137,20 @@ fun SakuTopBar(
     onBack: (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {}
 ) {
+    val isDark = MaterialTheme.colorScheme.caibIsDark
+    val bottomHairline = hairlineColor()
     Row(
         modifier = modifier
             .fillMaxWidth()
             .height(48.dp)
-            .background(MaterialTheme.colorScheme.background),
+            .background(MaterialTheme.colorScheme.background)
+            .drawBehind {
+                if (!isDark) {
+                    val stroke = 1.dp.toPx()
+                    val y = size.height - stroke / 2f
+                    drawLine(bottomHairline, Offset(0f, y), Offset(size.width, y), strokeWidth = stroke)
+                }
+            },
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (onBack != null) {
@@ -177,6 +207,7 @@ fun <T> SakuSegmentedControl(
     itemContentDescription: ((T) -> String)? = null,
     enabled: Boolean = true
 ) {
+    val selectionOutline = selectionOutlineColor()
     Row(
         modifier = modifier
             .height(48.dp)
@@ -205,8 +236,8 @@ fun <T> SakuSegmentedControl(
                         else Color.Transparent
                     )
                     .then(
-                        if (isSelected && MaterialTheme.colorScheme.caibIsDark) {
-                            Modifier.border(1.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(8.dp))
+                        if (isSelected) {
+                            Modifier.border(1.dp, selectionOutline, RoundedCornerShape(8.dp))
                         } else Modifier,
                     ),
                 contentAlignment = Alignment.Center
@@ -214,6 +245,7 @@ fun <T> SakuSegmentedControl(
                 Text(
                     text = itemLabel(item),
                     style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                     color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
                     else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -232,11 +264,11 @@ fun SakuCtaButton(
     enabled: Boolean = true,
     content: @Composable RowScope.() -> Unit
 ) {
-    Button(
+    SakuFilledButton(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.defaultMinSize(minHeight = 48.dp),
-        shape = SakuCorner,
+        modifier = modifier,
+        lightBorderColor = ctaStrokeColor(),
         colors = ButtonDefaults.buttonColors(
             containerColor = MaterialTheme.colorScheme.tertiary,
             contentColor = MaterialTheme.colorScheme.onTertiary,
@@ -255,7 +287,7 @@ fun CaibCard(
     content: @Composable () -> Unit
 ) = SakuCard(modifier = modifier, onClick = onClick, content = content)
 
-/** Compatibility button; existing call sites keep their previous cyan primary semantics. */
+/** Compatibility button; existing call sites keep their cyan primary semantics. */
 @Composable
 fun CaibPrimaryButton(
     onClick: () -> Unit,
@@ -266,12 +298,44 @@ fun CaibPrimaryButton(
         contentColor = MaterialTheme.colorScheme.onPrimary
     ),
     content: @Composable RowScope.() -> Unit
+) = SakuFilledButton(
+    onClick = onClick,
+    modifier = modifier,
+    enabled = enabled,
+    colors = colors,
+    lightBorderColor = primaryStrokeColor(),
+    content = content,
+)
+
+@Composable
+private fun SakuFilledButton(
+    onClick: () -> Unit,
+    modifier: Modifier,
+    enabled: Boolean,
+    colors: ButtonColors,
+    lightBorderColor: Color,
+    content: @Composable RowScope.() -> Unit,
 ) {
+    val isDark = MaterialTheme.colorScheme.caibIsDark
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.98f else 1f,
+        animationSpec = tween(durationMillis = 120),
+        label = "button_press_scale",
+    )
     Button(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.defaultMinSize(minHeight = 48.dp),
+        interactionSource = interactionSource,
+        modifier = modifier
+            .defaultMinSize(minHeight = 48.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            },
         shape = SakuCorner,
+        border = if (!isDark && enabled) BorderStroke(1.dp, lightBorderColor) else null,
         colors = colors,
         content = content
     )

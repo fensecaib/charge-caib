@@ -1,5 +1,6 @@
 package caib.charge.ui.chart
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -27,16 +28,18 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -46,6 +49,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import caib.charge.ui.components.CaibCard
 import caib.charge.ui.components.SakuSegmentedControl
 import caib.charge.ui.components.SakuTopBar
@@ -57,7 +62,9 @@ import caib.charge.ui.model.UiLedgerEntry
 import caib.charge.ui.theme.CaibPink
 import caib.charge.ui.theme.caibIsDark
 import caib.charge.ui.theme.controlOutlineColor
+import caib.charge.ui.theme.ctaStrokeColor
 import caib.charge.ui.theme.expenseColor
+import caib.charge.ui.theme.hairlineColor
 import caib.charge.ui.theme.incomeColor
 import caib.charge.ui.theme.mutedColor
 import caib.charge.ui.theme.paletteColor
@@ -65,6 +72,32 @@ import caib.charge.ui.theme.paletteContainerColor
 import caib.charge.ui.util.formatMoney
 import java.time.LocalDate
 import kotlin.math.roundToInt
+
+private val TrendMarkerRadius = 7.dp
+
+private class TrendChartXGeometry(
+    private val width: Float,
+    markerRadius: Float,
+    pointCount: Int,
+    private val layoutDirection: LayoutDirection,
+) {
+    val inset = markerRadius.coerceAtMost(width / 2f)
+    private val span = width - 2f * inset
+    private val lastIndex = (pointCount - 1).coerceAtLeast(0)
+
+    fun xFor(index: Int): Float = betweenDirections(
+        if (lastIndex == 0) width / 2f else inset + span * index / lastIndex
+    )
+
+    fun indexAt(x: Float): Int = if (lastIndex == 0 || span == 0f) {
+        0
+    } else {
+        ((betweenDirections(x) - inset) / span * lastIndex).roundToInt().coerceIn(0, lastIndex)
+    }
+
+    private fun betweenDirections(x: Float): Float =
+        if (layoutDirection == LayoutDirection.Rtl) width - x else x
+}
 
 /** Centers and marker radii share one bounded plot so zero-value points stay above the labels. */
 internal data class TrendChartYGeometry(
@@ -110,10 +143,19 @@ fun ChartScreen(
     onPeriodSelected: (LocalDate) -> Unit,
     onPointClick: (UiChartPoint) -> Unit,
     onCategoryClick: (UiCategorySlice) -> Unit,
+    bottomContentPadding: Dp = 16.dp,
 ) {
-    val total = points.filterNot { it.isFuture }.sumOf { it.amountCents }
-    val divisor = points.count { !it.isFuture }.coerceAtLeast(1)
-    val average = total / divisor
+    val (total, average) = remember(points) {
+        var sum = 0L
+        var elapsedCount = 0
+        for (point in points) {
+            if (!point.isFuture) {
+                sum += point.amountCents
+                elapsedCount++
+            }
+        }
+        sum to sum / elapsedCount.coerceAtLeast(1)
+    }
     val unit = if (period == UiChartPeriod.YEAR) "月均" else "日均"
 
     Column(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -123,7 +165,7 @@ fun ChartScreen(
         )
         LazyColumn(
             modifier = Modifier.fillMaxSize().testTag("chart_scroll"),
-            contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 112.dp),
+            contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = bottomContentPadding),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
@@ -254,13 +296,19 @@ internal fun TrendChart(
     onPointClick: ((UiChartPoint) -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
+    val colors = MaterialTheme.colorScheme
+    val isDark = colors.caibIsDark
+    val layoutDirection = LocalLayoutDirection.current
+    val currentOnPointClick by rememberUpdatedState(onPointClick)
+    val selectedPointIndex by rememberUpdatedState(selectedPoint?.index)
     val lineColor = if (type == UiEntryType.EXPENSE) {
-        if (MaterialTheme.colorScheme.caibIsDark) expenseColor() else CaibPink
+        if (isDark) expenseColor() else CaibPink
     } else incomeColor()
-    val selectedColor = MaterialTheme.colorScheme.tertiary
+    val selectedColor = colors.tertiary
+    val markerOutline = colors.outline
     val gridColor = controlOutlineColor()
-    val futureColor = mutedColor(lightAlpha = 0.35f)
-    val surfaceColor = MaterialTheme.colorScheme.surface
+    val futureColor = if (isDark) mutedColor() else markerOutline.copy(alpha = 0.8f)
+    val surfaceColor = colors.surface
     val max = remember(points) {
         points.asSequence()
             .filterNot { it.isFuture }
@@ -276,67 +324,81 @@ internal fun TrendChart(
     val selectablePoints = remember(points) { points.filter { it.selectable && !it.isFuture } }
 
     Column(modifier) {
-        val pointInteraction = if (onPointClick == null) Modifier else Modifier.pointerInput(points) {
-            detectTapGestures { tap ->
-                if (points.isEmpty()) return@detectTapGestures
-                val step = if (points.size <= 1) size.width.toFloat() else size.width / (points.size - 1f)
-                val index = if (points.size <= 1) 0 else (tap.x / step).roundToInt().coerceIn(points.indices)
-                points[index].takeIf { it.selectable && !it.isFuture }?.let(onPointClick)
+        val pointInteraction = if (onPointClick == null || points.isEmpty()) {
+            Modifier
+        } else {
+            Modifier.pointerInput(points, layoutDirection) {
+                detectTapGestures { tap ->
+                    val geometry = TrendChartXGeometry(
+                        size.width.toFloat(), TrendMarkerRadius.toPx(), points.size, layoutDirection
+                    )
+                    val point = points[geometry.indexAt(tap.x)]
+                    if (point.selectable && !point.isFuture) currentOnPointClick?.invoke(point)
+                }
             }
         }
         Canvas(
             modifier = Modifier.fillMaxWidth().height(190.dp).testTag("chart_trend_canvas").semantics {
                 contentDescription = "趋势图：$summary"
             }.then(pointInteraction).drawWithCache {
-                val yGeometry = trendChartYGeometry(size.height, maximumMarkerRadius = 7.dp.toPx())
+                val xGeometry = TrendChartXGeometry(size.width, TrendMarkerRadius.toPx(), points.size, layoutDirection)
+                val yGeometry = trendChartYGeometry(size.height, maximumMarkerRadius = xGeometry.inset)
                 val gridStroke = yGeometry.strokeWidth(1.dp.toPx())
                 val lineStroke = Stroke(width = yGeometry.strokeWidth(2.dp.toPx()), cap = StrokeCap.Round)
+                val outlineStroke = if (isDark) null else Stroke(
+                    width = yGeometry.strokeWidth(4.dp.toPx()), cap = StrokeCap.Round
+                )
                 val futureStroke = Stroke(width = gridStroke)
                 val normalRadius = yGeometry.markerRadius(4.dp.toPx())
                 val selectedRadius = yGeometry.maximumMarkerRadius
                 val selectedInnerRadius = selectedRadius * 3f / 7f
                 val futureRadius = yGeometry.markerRadius(4.dp.toPx(), strokeWidth = gridStroke)
-                val step = if (points.size <= 1) 0f else size.width / (points.size - 1f)
                 val path = Path()
                 var activePointCount = 0
-                points.forEachIndexed { index, point ->
+                val centers = points.mapIndexed { index, point ->
+                    val x = xGeometry.xFor(index)
+                    val y = if (point.isFuture) yGeometry.bottom else yGeometry.yFor(point.amountCents, max)
                     if (!point.isFuture) {
-                        val x = if (points.size <= 1) size.width / 2f else index * step
-                        val y = yGeometry.yFor(point.amountCents, max)
                         if (activePointCount++ == 0) path.moveTo(x, y) else path.lineTo(x, y)
                     }
+                    Offset(x, y)
                 }
                 onDrawBehind {
                     repeat(4) { index ->
                         val y = yGeometry.gridY(index, count = 4)
                         drawLine(gridColor, Offset(0f, y), Offset(size.width, y), strokeWidth = gridStroke)
                     }
-                    if (activePointCount > 0) drawPath(path, lineColor, style = lineStroke)
+                    if (activePointCount > 1) {
+                        outlineStroke?.let { drawPath(path, markerOutline, style = it) }
+                        drawPath(path, lineColor, style = lineStroke)
+                    }
+                    val selectedIndex = selectedPointIndex
                     points.forEachIndexed { index, point ->
-                        val x = if (points.size <= 1) size.width / 2f else index * step
-                        val y = yGeometry.yFor(point.amountCents, max)
+                        val center = centers[index]
                         when {
-                            point.isFuture -> drawCircle(
-                                futureColor,
-                                futureRadius,
-                                Offset(x, yGeometry.bottom),
-                                style = futureStroke,
-                            )
-                            selectedPoint?.index == point.index -> {
-                                drawCircle(selectedColor, selectedRadius, Offset(x, y))
-                                drawCircle(surfaceColor, selectedInnerRadius, Offset(x, y))
+                            point.isFuture -> drawCircle(futureColor, futureRadius, center, style = futureStroke)
+                            selectedIndex == point.index -> {
+                                if (!isDark) drawCircle(markerOutline, selectedRadius, center)
+                                drawCircle(selectedColor, if (isDark) selectedRadius else selectedRadius * 6f / 7f, center)
+                                drawCircle(surfaceColor, selectedInnerRadius, center)
                             }
-                            else -> drawCircle(lineColor, normalRadius, Offset(x, y))
+                            else -> {
+                                if (!isDark) drawCircle(markerOutline, normalRadius, center)
+                                drawCircle(lineColor, if (isDark) normalRadius else normalRadius * 0.75f, center)
+                            }
                         }
                     }
                 }
             },
         ) { }
         if (points.isNotEmpty()) {
-            Row(Modifier.fillMaxWidth().testTag("chart_trend_axis_labels"), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(points.first().label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (points.size > 2) Text(points[points.size / 2].label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(points.last().label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(
+                Modifier.fillMaxWidth().testTag("chart_trend_axis_labels"),
+                horizontalArrangement = if (points.size == 1) Arrangement.Center else Arrangement.SpaceBetween,
+            ) {
+                Text(points.first().label, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                if (points.size > 2) Text(points[points.size / 2].label, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                if (points.size > 1) Text(points.last().label, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
             }
         }
         if (onPointClick != null) {
@@ -346,6 +408,12 @@ internal fun TrendChart(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 items(selectablePoints, key = { "point-${it.startDate}" }) { point ->
+                    val isSelected = selectedPoint?.index == point.index
+                    val chipBorder = if (isDark) {
+                        if (isSelected) markerOutline else colors.outlineVariant
+                    } else {
+                        if (isSelected) ctaStrokeColor() else hairlineColor()
+                    }
                     Surface(
                         modifier = Modifier
                             .widthIn(min = 48.dp)
@@ -353,14 +421,21 @@ internal fun TrendChart(
                             .clickable { onPointClick(point) }
                             .semantics {
                             role = Role.Button
-                            selected = selectedPoint?.index == point.index
+                            selected = isSelected
                             contentDescription = "趋势点${point.label}，${formatMoney(point.amountCents)}"
                         },
-                        color = if (selectedPoint?.index == point.index) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                        color = if (isSelected) colors.tertiaryContainer else colors.surfaceVariant,
+                        border = BorderStroke(1.dp, chipBorder),
                         shape = RoundedCornerShape(8.dp),
                     ) {
                         Box(Modifier.padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
                             Text(point.label, style = MaterialTheme.typography.labelMedium)
+                            if (isSelected && !isDark) {
+                                Box(
+                                    Modifier.align(Alignment.BottomCenter).padding(bottom = 5.dp)
+                                        .size(width = 12.dp, height = 2.dp).background(markerOutline, CircleShape)
+                                )
+                            }
                         }
                     }
                 }

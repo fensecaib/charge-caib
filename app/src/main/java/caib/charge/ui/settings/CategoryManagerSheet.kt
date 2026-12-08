@@ -14,11 +14,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Archive
@@ -28,7 +30,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -62,6 +64,7 @@ import caib.charge.ui.components.CaibCard
 import caib.charge.ui.components.CaibPrimaryButton
 import caib.charge.ui.components.CategoryIcon
 import caib.charge.ui.components.CategoryIconOptions
+import caib.charge.ui.components.SakuSegmentedControl
 import caib.charge.domain.DomainValidationException
 import caib.charge.ui.model.UiCategory
 import caib.charge.ui.model.UiEntryType
@@ -91,7 +94,10 @@ fun CategoryManagerSheet(
     var mutationBusy by remember { mutableStateOf(false) }
     var operationError by remember { mutableStateOf<String?>(null) }
     var mutationSequence by remember { mutableStateOf(0L) }
-    val sheetState = rememberModalBottomSheetState(confirmValueChange = { !mutationBusy })
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { !mutationBusy },
+    )
     val visible = categories.filter { it.type == type && !it.archived }.sortedBy { it.sortOrder }
 
     fun submit(start: ((Result<Unit>) -> Unit) -> Unit, onSuccess: () -> Unit) {
@@ -120,24 +126,29 @@ fun CategoryManagerSheet(
     ModalBottomSheet(
         onDismissRequest = { if (!mutationBusy) onDismiss() },
         sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
         dragHandle = null,
         containerColor = MaterialTheme.colorScheme.background
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize().navigationBarsPadding()) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f).padding(start = 8.dp)) {
-                    Text("分类管理", style = MaterialTheme.typography.headlineMedium)
-                    Text("内置分类锁定，自定义分类可改名和归档", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Column(modifier = Modifier.weight(1f).padding(start = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("分类管理", style = MaterialTheme.typography.headlineSmall)
+                    Text("内置分类锁定，自定义分类可改名和归档", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 IconButton(onClick = { if (!mutationBusy) onDismiss() }, enabled = !mutationBusy) { Icon(Icons.Rounded.Close, contentDescription = "关闭分类管理") }
             }
-            Row(modifier = Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(type == UiEntryType.EXPENSE, { type = UiEntryType.EXPENSE }, { Text("支出分类") }, enabled = !mutationBusy)
-                FilterChip(type == UiEntryType.INCOME, { type = UiEntryType.INCOME }, { Text("收入分类") }, enabled = !mutationBusy)
-            }
+            SakuSegmentedControl(
+                items = listOf(UiEntryType.EXPENSE, UiEntryType.INCOME),
+                selectedItem = type,
+                onItemSelected = { type = it },
+                itemLabel = { if (it == UiEntryType.EXPENSE) "支出分类" else "收入分类" },
+                enabled = !mutationBusy,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            )
             LazyColumn(
                 modifier = Modifier.weight(1f).testTag("category_list_${visible.size}"),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
@@ -166,6 +177,7 @@ fun CategoryManagerSheet(
                     )
                 }
             }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             CaibPrimaryButton(
                 onClick = { operationError = null; creating = true },
                 enabled = !mutationBusy,
@@ -216,6 +228,7 @@ fun CategoryManagerSheet(
     archiving?.let { category ->
         AlertDialog(
             onDismissRequest = { if (!mutationBusy) archiving = null },
+            shape = RoundedCornerShape(10.dp),
             properties = DialogProperties(dismissOnBackPress = !mutationBusy, dismissOnClickOutside = !mutationBusy),
             title = { Text("归档${category.name}？") },
             text = {
@@ -293,6 +306,7 @@ private fun CategoryEditDialog(
     var color by rememberSaveable { mutableIntStateOf(initialColor.mod(CategoryPalette.size)) }
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
+        shape = RoundedCornerShape(10.dp),
         properties = DialogProperties(dismissOnBackPress = !busy, dismissOnClickOutside = !busy),
         title = { Text(title) },
         text = {
@@ -302,9 +316,11 @@ private fun CategoryEditDialog(
                     OutlinedTextField(
                         value = name,
                         onValueChange = { name = truncateCategoryName(it); onClearError() },
-                        modifier = Modifier.testTag("category_name_input"),
+                        modifier = Modifier.fillMaxWidth().testTag("category_name_input"),
                         enabled = !busy,
                         isError = errorMessage != null,
+                        textStyle = MaterialTheme.typography.bodyLarge,
+                        shape = RoundedCornerShape(10.dp),
                         colors = caibOutlinedTextFieldColors(),
                         label = { Text("分类名称") },
                         supportingText = { Text("1–12 个字符") },

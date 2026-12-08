@@ -3,9 +3,14 @@ package caib.charge.ui.detail
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.automirrored.rounded.ListAlt
+import androidx.compose.material3.Surface
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -62,6 +67,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import caib.charge.ui.components.CaibTextButton
 import caib.charge.domain.model.EntryDateLimits
@@ -75,6 +81,10 @@ import caib.charge.ui.model.UiDetailFilter
 import caib.charge.ui.model.UiEntryType
 import caib.charge.ui.model.UiLedgerEntry
 import caib.charge.ui.model.UiPeriodSummary
+import caib.charge.ui.theme.CaibPink
+import caib.charge.ui.theme.CaibYellow
+import caib.charge.ui.theme.accentIconColor
+import caib.charge.ui.theme.caibIsDark
 import caib.charge.ui.theme.categoryContainerColor
 import caib.charge.ui.theme.categoryContentColor
 import caib.charge.ui.theme.expenseColor
@@ -120,6 +130,7 @@ fun DetailScreen(
     recentlyCreatedEntryId: Long? = null,
     onInsertAnimationFinished: (Long) -> Unit = {},
     today: LocalDate = LocalDate.now(),
+    bottomContentPadding: Dp = 16.dp,
 ) {
     val grouped = remember(entries) {
         entries.groupBy { it.date }.toList().sortedByDescending { it.first }
@@ -157,7 +168,7 @@ fun DetailScreen(
                 start = 12.dp,
                 end = 12.dp,
                 top = 6.dp,
-                bottom = 16.dp
+                bottom = bottomContentPadding
             ),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -256,26 +267,42 @@ private fun DetailTopBar(
                 Icon(Icons.Rounded.ChevronLeft, contentDescription = "上一个月")
             }
             if (onPeriodPickerRequest != null) {
-                CaibTextButton(
-                    onClick = onPeriodPickerRequest,
+                val isDark = MaterialTheme.colorScheme.caibIsDark
+                Box(
                     modifier = Modifier
                         .height(48.dp)
                         .testTag("detail_period_picker")
-                        .semantics { contentDescription = "选择月份：$periodLabel" },
-                    contentPadding = PaddingValues(horizontal = 8.dp),
+                        .semantics {
+                            role = Role.Button
+                            contentDescription = "选择月份：$periodLabel"
+                        }
+                        .clickable(onClick = onPeriodPickerRequest),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        periodLabel,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        maxLines = 1,
-                    )
-                    Icon(
-                        Icons.Rounded.ExpandMore,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isDark) Color.Transparent else MaterialTheme.colorScheme.surface,
+                        border = if (isDark) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    ) {
+                        Row(
+                            modifier = Modifier.height(34.dp).padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                periodLabel,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                            )
+                            Icon(
+                                Icons.Rounded.ExpandMore,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint = accentIconColor(),
+                            )
+                        }
+                    }
                 }
             } else {
                 Text(
@@ -314,11 +341,25 @@ private fun CompactSummaryCard(summary: UiPeriodSummary) {
                     overflow = TextOverflow.Ellipsis
                 )
             }
+            Box(
+                Modifier
+                    .padding(horizontal = 8.dp)
+                    .width(1.dp)
+                    .height(24.dp)
+                    .background(MaterialTheme.colorScheme.outlineVariant)
+            )
             SummaryMetric(
                 label = "收入",
                 cents = summary.incomeCents,
                 color = incomeContentColor(),
                 modifier = Modifier.weight(0.8f)
+            )
+            Box(
+                Modifier
+                    .padding(horizontal = 8.dp)
+                    .width(1.dp)
+                    .height(24.dp)
+                    .background(MaterialTheme.colorScheme.outlineVariant)
             )
             SummaryMetric(
                 label = "支出",
@@ -390,7 +431,7 @@ private fun CompactFilterRow(
                     Icons.Rounded.FilterAlt,
                     contentDescription = null,
                     modifier = Modifier.size(18.dp),
-                    tint = MaterialTheme.colorScheme.primary
+                    tint = accentIconColor()
                 )
                 Text(
                     selectedCategory?.name ?: "全部分类",
@@ -722,15 +763,44 @@ private fun LedgerHotspotRow(
 
 @Composable
 private fun EmptyDetailState() {
+    val isDark = MaterialTheme.colorScheme.caibIsDark
     SakuCard(modifier = Modifier.fillMaxWidth()) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 36.dp, horizontal = 24.dp),
+            modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp, horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (!isDark) {
+                    Box(Modifier.size(7.dp).clip(CircleShape).background(CaibYellow))
+                }
+                Surface(
+                    modifier = Modifier.size(48.dp),
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.ListAlt,
+                            contentDescription = null,
+                            modifier = Modifier.size(22.dp),
+                            tint = accentIconColor(),
+                        )
+                    }
+                }
+                if (!isDark) {
+                    Box(Modifier.size(7.dp).clip(CircleShape).background(CaibPink))
+                }
+            }
+            Spacer(Modifier.height(14.dp))
             Text("这个月份还没有账目", style = MaterialTheme.typography.titleLarge)
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
             Text(
-                "点击中央记账按钮，记下第一笔收支",
+                "点击记账按钮，记下第一笔收支",
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )

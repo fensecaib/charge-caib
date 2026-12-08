@@ -11,9 +11,9 @@ import caib.charge.domain.model.SubscriptionLimits
 import caib.charge.domain.model.SubscriptionPeriodDraft
 import caib.charge.domain.model.SubscriptionProject
 import caib.charge.domain.model.SubscriptionStatus
+import caib.charge.domain.model.SubscriptionTimelinePeriod
 import java.time.DateTimeException
 import java.time.LocalDate
-import java.time.temporal.ChronoUnit
 
 /** Calendar arithmetic shared by the editor, persistence and status/progress rendering. */
 object SubscriptionRules {
@@ -64,6 +64,10 @@ object SubscriptionRules {
         }
     }
 
+    fun validatePeriodStart(start: LocalDate, previousEnd: LocalDate) {
+        if (start < previousEnd) throw DomainValidationException("本期开始日不能早于上一期到期日")
+    }
+
     fun validateProjectText(name: String, note: String) {
         if (name.isBlank()) throw DomainValidationException("请输入订阅名称")
         if (name.codePointCount(0, name.length) > SubscriptionLimits.MAX_NAME_LENGTH) {
@@ -97,14 +101,26 @@ object SubscriptionRules {
 
     fun inspect(project: SubscriptionProject, today: LocalDate): SubscriptionInspection {
         val periods = project.periods
+        val firstStart = periods.firstOrNull()?.startDate
+        val firstDay = firstStart?.toEpochDay() ?: 0L
+        val todayOffset = today.toEpochDay() - firstDay
+        val timelinePeriods = ArrayList<SubscriptionTimelinePeriod>(periods.size)
+        var subscribedDays = 0L
+        var elapsedSubscribedDays = 0L
         var activeIndex = -1
         var upcomingIndex = -1
         var queuedCount = 0
         var recordedTotalCents = 0L
         var recordedFeeCount = 0
         periods.forEachIndexed { index, period ->
-            if (activeIndex < 0 && period.startDate <= today && today < period.endDate) activeIndex = index
-            if (period.startDate > today) {
+            val start = period.startDate.toEpochDay() - firstDay
+            val end = period.endDate.toEpochDay() - firstDay
+            val days = (end - start).coerceAtLeast(0L)
+            timelinePeriods.add(SubscriptionTimelinePeriod(start, end))
+            subscribedDays += days
+            elapsedSubscribedDays += (todayOffset - start).coerceIn(0L, days)
+            if (activeIndex < 0 && todayOffset >= start && todayOffset < end) activeIndex = index
+            if (start > todayOffset) {
                 if (upcomingIndex < 0) upcomingIndex = index
                 queuedCount += 1
             }
@@ -124,11 +140,12 @@ object SubscriptionRules {
             else -> periods.lastIndex
         }
         val current = periods.getOrNull(index)
-        val duration = current?.let { ChronoUnit.DAYS.between(it.startDate, it.endDate) } ?: 0
-        val elapsed = current?.let { ChronoUnit.DAYS.between(it.startDate, today) } ?: 0
+        val currentRange = timelinePeriods.getOrNull(index)
+        val duration = currentRange?.let { it.endDay - it.startDay } ?: 0L
+        val elapsed = currentRange?.let { todayOffset - it.startDay } ?: 0L
         val remaining = when (temporalStatus) {
-            SubscriptionStatus.ACTIVE -> ChronoUnit.DAYS.between(today, current!!.endDate)
-            SubscriptionStatus.UPCOMING -> ChronoUnit.DAYS.between(today, current!!.startDate)
+            SubscriptionStatus.ACTIVE -> currentRange!!.endDay - todayOffset
+            SubscriptionStatus.UPCOMING -> currentRange!!.startDay - todayOffset
             else -> 0
         }
         return SubscriptionInspection(
@@ -139,9 +156,12 @@ object SubscriptionRules {
             queuedCount = queuedCount,
             remainingDays = remaining.coerceAtLeast(0),
             progress = if (duration > 0) (elapsed.toFloat() / duration).coerceIn(0f, 1f) else 0f,
-            firstStart = periods.firstOrNull()?.startDate,
+            firstStart = firstStart,
             lastEnd = periods.lastOrNull()?.endDate,
-            totalDays = if (periods.isEmpty()) 0 else ChronoUnit.DAYS.between(periods.first().startDate, periods.last().endDate),
+            totalDays = timelinePeriods.lastOrNull()?.endDay ?: 0L,
+            timelinePeriods = timelinePeriods,
+            subscribedDays = subscribedDays,
+            elapsedSubscribedDays = elapsedSubscribedDays,
             recordedTotalCents = recordedTotalCents.takeIf { recordedFeeCount > 0 },
             recordedFeeCount = recordedFeeCount,
         )

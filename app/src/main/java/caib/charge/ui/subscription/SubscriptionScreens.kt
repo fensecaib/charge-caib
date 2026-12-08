@@ -1,7 +1,5 @@
 package caib.charge.ui.subscription
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -14,6 +12,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.EventRepeat
 import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.*
@@ -21,6 +20,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -35,13 +35,19 @@ import androidx.compose.ui.unit.sp
 import caib.charge.ui.components.CaibTextButton
 import caib.charge.domain.SubscriptionRules
 import caib.charge.domain.model.SubscriptionInspection
+import caib.charge.domain.model.SubscriptionLimits
 import caib.charge.domain.model.SubscriptionPeriod
 import caib.charge.domain.model.SubscriptionProject
 import caib.charge.domain.model.SubscriptionStatus
 import caib.charge.ui.components.SakuCard
 import caib.charge.ui.components.SakuCtaButton
 import caib.charge.ui.components.SakuTopBar
+import caib.charge.ui.theme.CaibPink
+import caib.charge.ui.theme.CaibYellow
+import caib.charge.ui.theme.accentIconColor
 import caib.charge.ui.theme.caibIsDark
+import caib.charge.ui.theme.ctaStrokeColor
+import caib.charge.ui.theme.caibSubscriptionNoteColor as themeSubscriptionNoteColor
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -71,8 +77,7 @@ internal fun subscriptionDuration(period: SubscriptionPeriod): String {
 }
 
 @Composable
-internal fun caibSubscriptionNoteColor(): Color =
-    if (MaterialTheme.colorScheme.caibIsDark) Color(0xFF8D97A3) else Color(0xFF66717D)
+internal fun caibSubscriptionNoteColor(): Color = themeSubscriptionNoteColor()
 
 @Composable
 fun SubscriptionListScreen(
@@ -101,11 +106,31 @@ fun SubscriptionListScreen(
             lastFilterName = filter.name
         }
     }
+    val isDark = MaterialTheme.colorScheme.caibIsDark
+    val isFiltered = filter != SubscriptionFilter.ALL
     Column(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).testTag("subscription-list-screen")) {
         SakuTopBar("订阅管理", onBack = onBack, actions = {
             Box {
-                FilledTonalIconButton(onClick = { if (active) filterOpen = true }, modifier = Modifier.size(48.dp).testTag("subscription-filter"), shape = CircleShape) {
-                    Icon(Icons.Rounded.FilterList, "筛选订阅，当前${filter.label}")
+                IconButton(onClick = { if (active) filterOpen = true }, modifier = Modifier.size(48.dp).testTag("subscription-filter")) {
+                    Surface(
+                        modifier = Modifier.size(40.dp),
+                        shape = CircleShape,
+                        color = when {
+                            isFiltered -> MaterialTheme.colorScheme.tertiaryContainer
+                            isDark -> MaterialTheme.colorScheme.primaryContainer
+                            else -> MaterialTheme.colorScheme.surface
+                        },
+                        contentColor = if (isFiltered) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSurface,
+                        border = when {
+                            !isDark && isFiltered -> BorderStroke(1.dp, ctaStrokeColor())
+                            !isDark -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            else -> null
+                        },
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.FilterList, "筛选订阅，当前${filter.label}", modifier = Modifier.size(20.dp))
+                        }
+                    }
                 }
                 if (active) DropdownMenu(expanded = filterOpen, onDismissRequest = { filterOpen = false }) {
                     SubscriptionFilter.entries.forEach { item ->
@@ -119,21 +144,74 @@ fun SubscriptionListScreen(
                     }
                 }
             }
-            Spacer(Modifier.width(4.dp))
-            FilledTonalIconButton(
-                onClick = onNew,
-                modifier = Modifier.size(48.dp).testTag("subscription-new"), shape = CircleShape,
-                colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = MaterialTheme.colorScheme.tertiary, contentColor = MaterialTheme.colorScheme.onTertiary),
-            ) { Icon(Icons.Rounded.Add, "新建订阅") }
-            Spacer(Modifier.width(12.dp))
+            IconButton(onClick = onNew, modifier = Modifier.size(48.dp).testTag("subscription-new")) {
+                Surface(
+                    modifier = Modifier.size(40.dp),
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.tertiary,
+                    contentColor = MaterialTheme.colorScheme.onTertiary,
+                    border = if (isDark) null else BorderStroke(1.dp, ctaStrokeColor()),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.Add, "新建订阅", modifier = Modifier.size(22.dp))
+                    }
+                }
+            }
+            Spacer(Modifier.width(8.dp))
         })
         if (visible.isEmpty()) {
-            Column(Modifier.weight(1f).fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(if (projects.isEmpty()) "从一个订阅开始" else "这里暂时没有订阅", style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(8.dp))
-                Text(if (projects.isEmpty()) "记下每一段周期和续期费用" else "可切换筛选查看其他订阅", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                CaibTextButton(onClick = if (projects.isEmpty()) onNew else ({ onFilterChange(SubscriptionFilter.ALL) }), modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text(if (projects.isEmpty()) "添加第一个订阅" else "查看全部")
+            Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp, vertical = 16.dp), contentAlignment = Alignment.TopCenter) {
+                SakuCard(Modifier.fillMaxWidth()) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 30.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            if (!isDark) {
+                                Box(Modifier.size(7.dp).clip(CircleShape).background(CaibYellow))
+                            }
+                            Surface(
+                                modifier = Modifier.size(48.dp),
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        Icons.Rounded.EventRepeat,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(22.dp),
+                                        tint = accentIconColor(),
+                                    )
+                                }
+                            }
+                            if (!isDark) {
+                                Box(Modifier.size(7.dp).clip(CircleShape).background(CaibPink))
+                            }
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(if (projects.isEmpty()) "从一个订阅开始" else "这里暂时没有订阅", style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            if (projects.isEmpty()) "记下每一段周期和续期费用" else "可切换筛选查看其他订阅",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        if (projects.isEmpty()) {
+                            SakuCtaButton(onClick = onNew, modifier = Modifier.heightIn(min = 48.dp)) {
+                                Text("添加第一个订阅")
+                            }
+                        } else {
+                            CaibTextButton(onClick = { onFilterChange(SubscriptionFilter.ALL) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                                Text("查看全部")
+                            }
+                        }
+                    }
                 }
             }
         } else {
@@ -151,9 +229,9 @@ fun SubscriptionListScreen(
 }
 
 @Composable
-@OptIn(ExperimentalLayoutApi::class)
 internal fun SubscriptionListCard(project: SubscriptionProject, info: SubscriptionInspection, onClick: (() -> Unit)?, modifier: Modifier = Modifier) {
     val period = info.currentPeriod ?: return
+    val multiplePeriods = info.timelinePeriods.size > 1
     val quiet = info.status == SubscriptionStatus.EXPIRED || info.status == SubscriptionStatus.STOPPED
     val content = if (quiet) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
     SakuCard(
@@ -165,26 +243,28 @@ internal fun SubscriptionListCard(project: SubscriptionProject, info: Subscripti
                 SubscriptionAppearanceMark(project.name, project.appearance, quiet)
                 Column(Modifier.weight(1f)) {
                     Text(project.name, color = content, fontSize = 14.sp, lineHeight = 19.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("第 ${info.currentIndex} 期 · ${subscriptionDuration(period)}", fontSize = 10.5.sp, lineHeight = 14.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        if (multiplePeriods) subscriptionTotalDuration(info) else "第 ${info.currentIndex} 期 · ${subscriptionDuration(period)}",
+                        fontSize = 10.5.sp, lineHeight = 14.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = if (multiplePeriods) 2 else 1, overflow = TextOverflow.Ellipsis,
+                    )
                 }
                 Column(horizontalAlignment = Alignment.End) {
                     Text(remainingHeadline(info), fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold, color = content)
                     Text(remainingCaption(info), fontSize = 10.sp, lineHeight = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            Spacer(Modifier.height(7.dp))
-            SubscriptionProgress(info, project, Modifier.fillMaxWidth().height(4.dp))
-            Spacer(Modifier.height(5.dp))
+            Spacer(Modifier.height(if (multiplePeriods) 5.dp else 7.dp))
+            SubscriptionProgress(info, project)
+            Spacer(Modifier.height(if (multiplePeriods) 3.dp else 5.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("${subscriptionDate(period.startDate)} — ${subscriptionDate(period.endDate)}", Modifier.weight(1f), fontSize = 10.sp, lineHeight = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                FlowRow(
-                    Modifier.widthIn(max = with(LocalDensity.current) { 130.sp.toDp() }),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
-                    verticalArrangement = Arrangement.spacedBy(0.dp),
-                ) {
-                    Text(subscriptionMoney(period.amountCents), fontSize = 10.5.sp, lineHeight = 14.sp, color = content)
-                    if (info.queuedCount > 0 && info.temporalStatus != SubscriptionStatus.UPCOMING) Text("已续下一期", fontSize = 9.sp, lineHeight = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+                val periodLabel = if (multiplePeriods) "第 ${info.currentIndex} 期 · " else ""
+                Text("$periodLabel${subscriptionDate(period.startDate)} — ${subscriptionDate(period.endDate)}", Modifier.weight(1f), fontSize = 10.sp, lineHeight = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    subscriptionMoney(period.amountCents),
+                    modifier = Modifier.widthIn(max = with(LocalDensity.current) { 130.sp.toDp() }),
+                    textAlign = TextAlign.End, fontSize = 10.5.sp, lineHeight = 14.sp, color = content,
+                )
             }
         }
     }
@@ -199,29 +279,8 @@ private fun remainingCaption(info: SubscriptionInspection): String = when {
     info.status == SubscriptionStatus.STOPPED && info.temporalStatus == SubscriptionStatus.ACTIVE -> "有效 · 不再续费"
     info.status == SubscriptionStatus.STOPPED -> "不再续费"
     info.temporalStatus == SubscriptionStatus.UPCOMING -> "后开始"
-    info.temporalStatus == SubscriptionStatus.ACTIVE -> "剩余"
+    info.temporalStatus == SubscriptionStatus.ACTIVE -> if (info.timelinePeriods.size > 1) "本期剩余" else "剩余"
     else -> "历史记录保留"
-}
-
-@Composable
-private fun SubscriptionProgress(info: SubscriptionInspection, project: SubscriptionProject, modifier: Modifier = Modifier) {
-    val projectId = project.id
-    val quiet = info.status == SubscriptionStatus.STOPPED || info.status == SubscriptionStatus.EXPIRED
-    val colors = rememberSubscriptionAppearanceColors(project.appearance, quiet)
-    val periodId = info.currentPeriod?.id
-    var appeared by rememberSaveable(projectId, periodId) { mutableStateOf(false) }
-    val value = remember(projectId, periodId) { Animatable(if (appeared) info.progress else 0f) }
-    LaunchedEffect(info.progress, periodId) {
-        appeared = true
-        value.animateTo(info.progress, tween(360))
-    }
-    LinearProgressIndicator(
-        progress = { value.value }, modifier = modifier.semantics { contentDescription = "当前周期已过 ${(info.progress * 100).toInt()}%" },
-        color = colors.progress,
-        trackColor = colors.track,
-        gapSize = 0.dp,
-        drawStopIndicator = {},
-    )
 }
 
 @Composable
@@ -241,6 +300,7 @@ fun SubscriptionDetailScreen(
     onAppearance: () -> Unit = {},
 ) {
     val info = remember(project, today, inspection) { inspection ?: SubscriptionRules.inspect(project, today) }
+    val canRenew = info.lastEnd != SubscriptionLimits.MAX_DATE
     val historyState = rememberSubscriptionListState(active)
     var menuOpen by rememberSaveable { mutableStateOf(false) }
     var deleteOpen by rememberSaveable { mutableStateOf(false) }
@@ -268,7 +328,12 @@ fun SubscriptionDetailScreen(
                     Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text("完整订阅历程", fontSize = 11.sp, lineHeight = 15.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text("${info.firstStart?.let(::subscriptionDate).orEmpty()} → ${info.lastEnd?.let(::subscriptionDate).orEmpty()}", fontSize = 12.sp, lineHeight = 17.5.sp)
-                        Text("${info.totalDays} 天总周期 · ${project.periods.size} 期记录", fontSize = 11.sp, lineHeight = 15.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        val multiplePeriods = info.timelinePeriods.size > 1
+                        Text(
+                            if (multiplePeriods) subscriptionTotalDuration(info) else "${info.totalDays} 天总周期 · ${info.timelinePeriods.size} 期记录",
+                            fontSize = 11.sp, lineHeight = 15.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (multiplePeriods) SubscriptionProgress(info, project)
                     }
                 }
             }
@@ -291,10 +356,12 @@ fun SubscriptionDetailScreen(
                 }
             }
         }
-        SakuCtaButton(onClick = onRenew, enabled = !busy, modifier = Modifier.fillMaxWidth().padding(12.dp, 6.dp).heightIn(min = 48.dp).testTag("subscription-renew")) { Text("记录续期") }
+        SakuCtaButton(onClick = onRenew, enabled = !busy && canRenew, modifier = Modifier.fillMaxWidth().padding(12.dp, 6.dp).heightIn(min = 48.dp).testTag("subscription-renew")) {
+            Text(if (canRenew) "记录续期" else "已达日期上限")
+        }
     }
     if (active && deleteOpen) AlertDialog(
-        onDismissRequest = { if (!busy) deleteOpen = false }, title = { Text("删除订阅？") },
+        onDismissRequest = { if (!busy) deleteOpen = false }, shape = RoundedCornerShape(10.dp), title = { Text("删除订阅？") },
         text = { Text("将删除“${project.name}”及全部 ${project.periods.size} 期记录。") },
         confirmButton = { CaibTextButton(onClick = { deleteOpen = false; onDelete() }, enabled = !busy) { Text("删除", color = subscriptionErrorContentColor()) } },
         dismissButton = { CaibTextButton(onClick = { deleteOpen = false }, enabled = !busy) { Text("取消") } },
@@ -318,12 +385,11 @@ private fun SubscriptionCurrentSummary(project: SubscriptionProject, info: Subsc
                 }
             }
             Text("第 ${info.currentIndex} 期 · ${subscriptionDuration(period)}", fontSize = 11.sp, lineHeight = 16.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            SubscriptionProgress(info, project, Modifier.fillMaxWidth().height(4.dp))
+            if (info.timelinePeriods.size == 1) SubscriptionProgress(info, project)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(subscriptionDate(period.startDate), fontSize = 10.sp, lineHeight = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text("${subscriptionDate(period.endDate)} 到期", fontSize = 10.sp, lineHeight = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (info.queuedCount > 0 && info.temporalStatus != SubscriptionStatus.UPCOMING) Text("已续后续 ${info.queuedCount} 期 · 到期自动切换", fontSize = 10.sp, lineHeight = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (project.note.isNotBlank()) Text(project.note, fontSize = 11.sp, lineHeight = 17.sp, color = caibSubscriptionNoteColor())
         }
     }

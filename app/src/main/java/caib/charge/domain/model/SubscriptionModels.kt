@@ -67,6 +67,9 @@ enum class SubscriptionStatus(val displayName: String) {
     ACTIVE("进行中"), UPCOMING("尚未开始"), EXPIRED("已到期"), STOPPED("不再续费"),
 }
 
+/** Period boundaries measured from the first recorded start date. */
+data class SubscriptionTimelinePeriod(val startDay: Long, val endDay: Long)
+
 data class SubscriptionInspection(
     val status: SubscriptionStatus,
     val temporalStatus: SubscriptionStatus,
@@ -77,11 +80,19 @@ data class SubscriptionInspection(
     val progress: Float,
     val firstStart: LocalDate?,
     val lastEnd: LocalDate?,
+    /** Calendar span from first start to last expiry, including gaps. */
     val totalDays: Long,
+    val timelinePeriods: List<SubscriptionTimelinePeriod>,
+    val subscribedDays: Long,
+    val elapsedSubscribedDays: Long,
     /** Null means no period has a recorded fee; recorded zero remains zero. */
     val recordedTotalCents: Long?,
     val recordedFeeCount: Int,
-)
+) {
+    val gapDays: Long get() = (totalDays - subscribedDays).coerceAtLeast(0L)
+    val activePeriodIndex: Int get() = if (temporalStatus == SubscriptionStatus.ACTIVE) currentIndex - 1 else -1
+    val completedCount: Int get() = (timelinePeriods.size - queuedCount - (if (activePeriodIndex >= 0) 1 else 0)).coerceAtLeast(0)
+}
 
 object SubscriptionLimits {
     val MIN_DATE: LocalDate = LocalDate.of(1900, 1, 1)

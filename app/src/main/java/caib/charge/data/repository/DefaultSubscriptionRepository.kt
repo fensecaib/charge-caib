@@ -82,16 +82,14 @@ class DefaultSubscriptionRepository @Inject constructor(
 
     override suspend fun renew(id: Long, expectedRevision: Long, period: SubscriptionPeriodDraft) {
         database.withTransaction {
-            val current = requireCurrent(id, expectedRevision)
-            val last = current.periods.maxByOrNull { it.sortOrder }
-            if (last == null || period.startDate.toEpochDay() != last.endEpochDay) {
-                throw DomainValidationException("本期开始日须接上一期到期日")
-            }
+            val current = requireCurrentProject(id, expectedRevision)
+            val last = dao.getLastPeriod(id) ?: throw DomainValidationException("找不到上一期订阅记录")
+            SubscriptionRules.validatePeriodStart(period.startDate, LocalDate.ofEpochDay(last.endEpochDay))
             SubscriptionRules.validatePeriod(period)
             val nextOrder = last.sortOrder.toLong() + 1
             if (nextOrder > Int.MAX_VALUE) throw DomainValidationException("周期记录数量超出支持范围")
             dao.insertPeriod(period.toEntity(projectId = id, sortOrder = nextOrder.toInt(), now = clock.millis()))
-            persistProject(current.project.copy(isStopped = false), expectedRevision)
+            persistProject(current.copy(isStopped = false), expectedRevision)
         }
     }
 
@@ -101,8 +99,8 @@ class DefaultSubscriptionRepository @Inject constructor(
             val periods = current.periods.sortedBy { it.sortOrder }
             val index = periods.indexOfFirst { it.id == periodId }
             if (index < 0) throw DomainValidationException("周期记录不存在")
-            if (index > 0 && period.startDate.toEpochDay() < periods[index - 1].endEpochDay) {
-                throw DomainValidationException("本期开始日不能早于上一期到期日")
+            if (index > 0) {
+                SubscriptionRules.validatePeriodStart(period.startDate, LocalDate.ofEpochDay(periods[index - 1].endEpochDay))
             }
             if (index < periods.lastIndex && period.endDate.toEpochDay() > periods[index + 1].startEpochDay) {
                 throw DomainValidationException("本期到期日不能晚于下一期开始日")

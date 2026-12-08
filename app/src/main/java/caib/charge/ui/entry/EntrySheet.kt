@@ -11,6 +11,11 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -199,9 +204,12 @@ fun EntryEditorScreen(
     var categoryId by rememberSaveable(existing?.id, mode) {
         mutableStateOf(initialCategory)
     }
-    var expression by rememberSaveable(existing?.id, mode) {
-        mutableStateOf(initialExpression)
+    var amountInput by rememberSaveable(existing?.id, mode, stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue(initialExpression, TextRange(initialExpression.length)))
     }
+    val expression = amountInput.text
+    var editingAmount by remember { mutableStateOf(false) }
+    val amountFocusRequester = remember { FocusRequester() }
     var dateEpochDay by rememberSaveable(existing?.id, mode, today) {
         mutableLongStateOf(initialDate.toEpochDay())
     }
@@ -222,8 +230,10 @@ fun EntryEditorScreen(
     val activeCategories = remember(categories, type) {
         categories.filter { it.type == type && !it.archived }.sortedBy { it.sortOrder }
     }
-    val selectedCategory = categories.firstOrNull { it.id == categoryId }
-    val visibleRecentNotes = recentNoteState.itemsFor(type, categoryId)
+    val selectedCategory = remember(categories, categoryId) { categories.firstOrNull { it.id == categoryId } }
+    val visibleRecentNotes = remember(recentNoteState, type, categoryId) {
+        recentNoteState.itemsFor(type, categoryId)
+    }
     val currentRecentNoteContextChanged = rememberUpdatedState(onRecentNoteContextChanged)
     val noteFocusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
@@ -248,6 +258,19 @@ fun EntryEditorScreen(
     val showKeypad = showAmount && !noteFocused && !imeVisible
     val showRecentNotePopup = supportsRecentNotes && noteFocused &&
         !recentNotesDismissed && visibleRecentNotes.isNotEmpty()
+
+    fun editAmountSummary() {
+        if (isSaving || motionPreview) return
+        recentNotesDismissed = true
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+        noteFocused = false
+        if (editingAmount && showKeypad) amountFocusRequester.requestFocus()
+        editingAmount = true
+    }
+    LaunchedEffect(editingAmount, showKeypad) {
+        if (editingAmount && showKeypad && !motionPreview) amountFocusRequester.requestFocus()
+    }
 
     fun submit(categoryOverride: String? = null) {
         val selectedId = categoryOverride ?: categoryId ?: return
@@ -405,7 +428,7 @@ fun EntryEditorScreen(
                         evaluationError = evaluation.error,
                         date = date,
                         enabled = !isSaving,
-                        onDateClick = { showDatePicker = true }
+                        onEditAmount = ::editAmountSummary
                     )
                 }
 
@@ -452,7 +475,12 @@ fun EntryEditorScreen(
                         evaluationError = evaluation.error,
                         date = date,
                         enabled = !isSaving,
-                        onDateClick = { showDatePicker = true },
+                        onEditAmount = ::editAmountSummary,
+                        amountEditor = if (editingAmount) { {
+                            EditableAmountExpression(amountInput, { next ->
+                                if (!isSaving) amountInput = next
+                            }, !isSaving, amountFocusRequester)
+                        } } else null,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                     )
                     EntryKeypad(
@@ -460,7 +488,8 @@ fun EntryEditorScreen(
                         enabled = !isSaving,
                         canSave = canSave,
                         isSaving = isSaving,
-                        onExpressionChange = { expression = it },
+                        onExpressionChange = { amountInput = TextFieldValue(it, TextRange(it.length)) },
+                        onEditKey = { key -> if (!isSaving) amountInput = editAmount(amountInput, key) },
                         onDateClick = { showDatePicker = true },
                         onSave = { submit() },
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
@@ -683,16 +712,25 @@ private fun RecentNoteField(
     onDismissPopup: () -> Unit,
     onSuggestionClick: (UiRecentNoteSuggestion) -> Unit,
 ) {
+    val interactions = remember { MutableInteractionSource() }
+    val hovered by interactions.collectIsHoveredAsState()
+    val focused by interactions.collectIsFocusedAsState()
+    val pressed by interactions.collectIsPressedAsState()
+    val highlighted = hovered || focused || pressed
+    val highlightOutline = if (MaterialTheme.colorScheme.caibIsDark) MaterialTheme.colorScheme.primary
+        else MaterialTheme.colorScheme.onPrimaryContainer
     var fieldBounds by remember { mutableStateOf(Rect.Zero) }
     val density = LocalDensity.current
-    val popupWidth = with(density) { fieldBounds.width.toDp() }
+    // Hidden suggestions must not recompose the input on every scroll-position update.
+    val popupBounds = if (showPopup) fieldBounds else Rect.Zero
+    val popupWidth = with(density) { popupBounds.width.toDp() }
     val safeTopPx = editorTopPx + with(density) { 48.dp.roundToPx() }
     val popupGapPx = with(density) { 6.dp.roundToPx() }
     val availableHeight = with(density) {
-        (fieldBounds.top.toInt() - safeTopPx - popupGapPx).coerceAtLeast(0).toDp()
+        (popupBounds.top.toInt() - safeTopPx - popupGapPx).coerceAtLeast(0).toDp()
     }
     val popupHeight = minOf(availableHeight, 192.dp)
-    val popupIsVisible = showPopup && fieldBounds.width > 0f && popupHeight >= 48.dp
+    val popupIsVisible = showPopup && popupBounds.width > 0f && popupHeight >= 48.dp
 
     BackHandler(enabled = popupIsVisible) {
         onDismissPopup()
@@ -707,9 +745,18 @@ private fun RecentNoteField(
                 .focusRequester(noteFocusRequester)
                 .onFocusChanged { onFocusChanged(it.isFocused) }
                 .onGloballyPositioned { fieldBounds = it.boundsInWindow() }
-                .testTag("entry_note"),
+                .testTag("entry_note")
+                .hoverable(interactions, enabled),
             enabled = enabled,
-            colors = caibOutlinedTextFieldColors(),
+            interactionSource = interactions,
+            textStyle = MaterialTheme.typography.bodyLarge,
+            colors = caibOutlinedTextFieldColors(
+                if (highlighted) MaterialTheme.colorScheme.primaryContainer
+                else MaterialTheme.colorScheme.surfaceVariant,
+            ).copy(
+                focusedIndicatorColor = highlightOutline,
+                unfocusedIndicatorColor = if (highlighted) highlightOutline else MaterialTheme.colorScheme.outline,
+            ),
             label = { Text("备注") },
             supportingText = { Text("${note.codePointLength()}/100") },
             singleLine = true,
@@ -937,9 +984,9 @@ private fun AmountAndDateCard(
     evaluationError: AmountError?,
     date: LocalDate,
     enabled: Boolean,
-    onDateClick: () -> Unit
+    onEditAmount: () -> Unit
 ) {
-    SakuCard(modifier = Modifier.fillMaxWidth()) {
+    SakuCard(modifier = Modifier.fillMaxWidth().semantics { contentDescription = "编辑金额公式" }, enabled = enabled, onClick = onEditAmount) {
         Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -955,7 +1002,7 @@ private fun AmountAndDateCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                CaibTextButton(onClick = onDateClick, modifier = Modifier.height(48.dp), enabled = enabled) {
+                Row(modifier = Modifier.height(48.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.CalendarMonth, contentDescription = null, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(4.dp))
                     Text(formatFullDate(date), style = MaterialTheme.typography.labelMedium, maxLines = 1)
@@ -1002,8 +1049,9 @@ private fun CompactAmountAndDateBar(
     evaluationError: AmountError?,
     date: LocalDate,
     enabled: Boolean,
-    onDateClick: () -> Unit,
+    onEditAmount: () -> Unit,
     modifier: Modifier = Modifier,
+    amountEditor: (@Composable () -> Unit)? = null,
 ) {
     val hasBlockingError = evaluationError != null && evaluationError != AmountError.EMPTY
     SakuCard(
@@ -1011,9 +1059,9 @@ private fun CompactAmountAndDateBar(
             .fillMaxWidth()
             .semantics {
                 role = Role.Button
-                contentDescription = "金额${amountResultText(evaluationResult, evaluationError)}，日期${formatFullDate(date)}，点击修改日期"
+                contentDescription = "金额${amountResultText(evaluationResult, evaluationError)}，日期${formatFullDate(date)}，点击编辑金额公式"
             },
-        onClick = onDateClick,
+        onClick = onEditAmount,
         enabled = enabled,
     ) {
         Column(
@@ -1032,7 +1080,7 @@ private fun CompactAmountAndDateBar(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    EntryAmountExpression(expression = expression)
+                    if (amountEditor == null) EntryAmountExpression(expression = expression)
                 }
                 AnimatedContent(
                     targetState = amountResultText(evaluationResult, evaluationError),
@@ -1054,6 +1102,7 @@ private fun CompactAmountAndDateBar(
                     )
                 }
             }
+            amountEditor?.invoke()
             EntryAmountStatus(evaluationError = evaluationError)
         }
     }
@@ -1090,8 +1139,10 @@ internal fun EntryKeypad(
     onExpressionChange: (String) -> Unit,
     onDateClick: () -> Unit,
     onSave: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onEditKey: ((Char?) -> Unit)? = null,
 ) {
+    val currentEditKey = rememberUpdatedState(onEditKey)
     val currentExpression = rememberUpdatedState(expression)
     val currentOnExpressionChange = rememberUpdatedState(onExpressionChange)
     val currentOnDateClick = rememberUpdatedState(onDateClick)
@@ -1099,12 +1150,12 @@ internal fun EntryKeypad(
     val onKeyClick: (KeySpec) -> Unit = remember {
         { key ->
             when (key.label) {
-                "⌫" -> currentOnExpressionChange.value(
+                "⌫" -> if (currentEditKey.value != null) currentEditKey.value?.invoke(null) else currentOnExpressionChange.value(
                     AmountExpressionEngine.backspace(currentExpression.value)
                 )
                 "日期" -> currentOnDateClick.value()
                 "完成" -> currentOnSave.value()
-                else -> currentOnExpressionChange.value(
+                else -> if (currentEditKey.value != null) currentEditKey.value?.invoke(key.label.single()) else currentOnExpressionChange.value(
                     AmountExpressionEngine.append(currentExpression.value, key.label.single()).take(48)
                 )
             }
@@ -1265,6 +1316,9 @@ internal fun SakuDatePickerDialog(
     var selectedYear by remember(safeInitial, today) { mutableIntStateOf(safeInitial.year) }
     var selectedMonth by remember(safeInitial, today) { mutableIntStateOf(safeInitial.monthValue) }
     var selectedDay by remember(safeInitial, today) { mutableIntStateOf(safeInitial.dayOfMonth) }
+    var yearScrolling by remember { mutableStateOf(false) }
+    var monthScrolling by remember { mutableStateOf(false) }
+    var dayScrolling by remember { mutableStateOf(false) }
 
     val years = remember(today.year) { (EntryDateLimits.MIN_DATE.year..today.year).toList() }
     val months = remember(selectedYear, today) {
@@ -1293,7 +1347,8 @@ internal fun SakuDatePickerDialog(
                             maxDayFor(nextYear, selectedMonth, today)
                         )
                     },
-                    modifier = Modifier.weight(1.25f)
+                    modifier = Modifier.weight(1.25f),
+                    onScrollStateChange = { yearScrolling = it },
                 )
                 SakuNumberPickerColumn(
                     label = "月",
@@ -1305,19 +1360,21 @@ internal fun SakuDatePickerDialog(
                             maxDayFor(selectedYear, nextMonth, today)
                         )
                     },
-                    modifier = Modifier.weight(0.9f)
+                    modifier = Modifier.weight(0.9f),
+                    onScrollStateChange = { monthScrolling = it },
                 )
                 SakuNumberPickerColumn(
                     label = "日",
                     values = days,
                     selected = selectedDay,
                     onSelect = { selectedDay = it },
-                    modifier = Modifier.weight(0.9f)
+                    modifier = Modifier.weight(0.9f),
+                    onScrollStateChange = { dayScrolling = it },
                 )
             }
         },
         confirmButton = {
-            CaibTextButton(onClick = {
+            CaibTextButton(enabled = !yearScrolling && !monthScrolling && !dayScrolling, onClick = {
                 onConfirm(clampedDate(selectedYear, selectedMonth, selectedDay, today))
             }) { Text("确定") }
         },

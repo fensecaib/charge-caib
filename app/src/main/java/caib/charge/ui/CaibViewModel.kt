@@ -31,7 +31,6 @@ import caib.charge.ui.model.UiRecentNoteState
 import caib.charge.ui.model.toDomain
 import caib.charge.ui.model.toUi
 import caib.charge.ui.model.selectMonth
-import caib.charge.ui.profile.ExportScopeChoice
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.Clock
 import java.time.LocalDate
@@ -52,7 +51,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 
-data class UiMessage(val text: String, val actionLabel: String? = null, val action: (() -> Unit)? = null)
+data class UiMessage(
+    val text: String,
+    val actionLabel: String? = null,
+    val onFinished: ((actionPerformed: Boolean) -> Unit)? = null,
+)
 
 @HiltViewModel
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -290,10 +293,10 @@ class CaibViewModel @Inject constructor(
             try {
                 val deleted = ledgerRepository.delete(id)
                 if (deleted != null) {
+                    onDeleted()
                     val token = ++nextUndoToken
                     pendingUndo = PendingUndo(token, deleted)
-                    onDeleted()
-                    messageChannel.send(UiMessage("账目已删除", "撤销") { restoreDeleted(token) })
+                    messageChannel.send(UiMessage("账目已删除", "撤销") { undo -> finishDeleteMessage(token, undo) })
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -303,12 +306,13 @@ class CaibViewModel @Inject constructor(
         }
     }
 
-    private fun restoreDeleted(token: Long) {
+    private fun finishDeleteMessage(token: Long, undo: Boolean) {
         val pending = pendingUndo?.takeIf { it.token == token } ?: return
+        pendingUndo = null
+        if (!undo) return
         viewModelScope.launch {
             try {
                 ledgerRepository.restore(pending.entry)
-                if (pendingUndo?.token == token) pendingUndo = null
                 messageChannel.send(UiMessage("已撤销删除"))
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -390,16 +394,10 @@ class CaibViewModel @Inject constructor(
         }
     }
 
-    fun export(uri: Uri, scope: ExportScopeChoice) {
+    fun export(uri: Uri, scope: CsvExportScope) {
         viewModelScope.launch {
             try {
-                val now = currentMonth
-                val domainScope = when (scope) {
-                    ExportScopeChoice.CURRENT_MONTH -> CsvExportScope.Month(now.year, now.monthValue)
-                    ExportScopeChoice.CURRENT_YEAR -> CsvExportScope.Year(now.year)
-                    ExportScopeChoice.ALL -> CsvExportScope.All
-                }
-                val result = csvTransferService.export(domainScope)
+                val result = csvTransferService.export(scope)
                 documentGateway.write(uri, result.bytes)
                 messageChannel.send(UiMessage("已导出 ${result.rowCount} 笔账目"))
             } catch (cancelled: CancellationException) {

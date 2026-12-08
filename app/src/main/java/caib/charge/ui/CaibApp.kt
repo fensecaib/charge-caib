@@ -2,7 +2,9 @@ package caib.charge.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,9 +15,12 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScaffoldDefaults
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -27,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -47,6 +53,9 @@ import caib.charge.ui.components.EntryReturnOverlay
 import caib.charge.ui.components.EntrySaveSuccessOverlay
 import caib.charge.ui.components.SakuBottomBar
 import caib.charge.ui.components.SakuBottomTab
+import caib.charge.ui.components.DockBackdropState
+import caib.charge.ui.components.dockBackdrop
+import caib.charge.ui.components.SakuDockLayoutTokens
 import caib.charge.ui.components.SakuMonthPickerDialog
 import caib.charge.ui.components.rememberEntryReturnMotionState
 import caib.charge.ui.detail.DetailScreen
@@ -167,8 +176,18 @@ fun CaibApp(
         viewModel.messages.collectLatest { message ->
             viewModel.entrySaveFeedback.beginInteraction()
             snackbar.currentSnackbarData?.dismiss()
-            val result = snackbar.showSnackbar(message.text, message.actionLabel)
-            if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) message.action?.invoke()
+            val hasAction = message.actionLabel != null
+            var result = SnackbarResult.Dismissed
+            try {
+                result = snackbar.showSnackbar(
+                    message = message.text,
+                    actionLabel = message.actionLabel,
+                    withDismissAction = hasAction,
+                    duration = if (hasAction) SnackbarDuration.Long else SnackbarDuration.Short,
+                )
+            } finally {
+                message.onFinished?.invoke(result == SnackbarResult.ActionPerformed)
+            }
         }
     }
 
@@ -219,12 +238,15 @@ fun CaibApp(
         )
     }
 
+    val dockBackdropState = remember { DockBackdropState() }
     val provider = entryProvider {
         entry<DetailKey> {
+            SideEffect { dockBackdropState.invalidate() }
             val filter by viewModel.currentFilter.collectAsStateWithLifecycle()
             val entries by viewModel.entries.collectAsStateWithLifecycle()
             val summary by viewModel.summary.collectAsStateWithLifecycle()
             DetailScreen(
+                bottomContentPadding = SakuDockLayoutTokens.Height + 16.dp,
                 filter = filter,
                 entries = entries,
                 categories = categories,
@@ -253,6 +275,7 @@ fun CaibApp(
             )
         }
         entry<ChartKey> {
+            SideEffect { dockBackdropState.invalidate() }
             val chartType by chartViewModel.chartType.collectAsStateWithLifecycle()
             val chartKind by chartViewModel.chartPeriodKind.collectAsStateWithLifecycle()
             val chartLabel by chartViewModel.chartPeriodLabel.collectAsStateWithLifecycle()
@@ -263,6 +286,7 @@ fun CaibApp(
             val selectedPoint by chartViewModel.selectedPoint.collectAsStateWithLifecycle()
             val selectedPointEntries by chartViewModel.selectedPointEntries.collectAsStateWithLifecycle()
             ChartScreen(
+                bottomContentPadding = SakuDockLayoutTokens.Height + 16.dp,
                 type = chartType,
                 period = chartKind,
                 periodLabel = chartLabel,
@@ -295,8 +319,10 @@ fun CaibApp(
             )
         }
         entry<ProfileKey> {
+            SideEffect { dockBackdropState.invalidate() }
             val stats by viewModel.stats.collectAsStateWithLifecycle()
             ProfileScreen(
+                bottomContentPadding = SakuDockLayoutTokens.Height + 16.dp,
                 recordCount = stats.entryCount.toLong(),
                 recordDays = stats.bookkeepingDays.toLong(),
                 onManageCategories = { categoryManagerType = UiEntryType.EXPENSE },
@@ -308,6 +334,7 @@ fun CaibApp(
             )
         }
         entry<DiscoverKey> {
+            SideEffect { dockBackdropState.invalidate() }
             DiscoverScreen(onSubscriptions = {
                 if (navigation.activeStack.lastOrNull() != SubscriptionsKey) navigation.push(SubscriptionsKey)
             })
@@ -486,44 +513,13 @@ fun CaibApp(
     }
 
     Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().dockBackdrop(navigation.isAtRoot && !entryMotionActive, WindowInsets.navigationBars.getBottom(LocalDensity.current), dockBackdropState)) {
         Scaffold(
             modifier = Modifier.then(
                 if (entryMotionActive) Modifier.semantics { hideFromAccessibility() } else Modifier
             ),
-            snackbarHost = {
-                CaibSnackbarHost(snackbar)
-                if (!editing && !importantMessageVisible) {
-                    saveConfirmation?.let { confirmation ->
-                        EntrySaveSnackbar(confirmation, viewModel.entrySaveFeedback::dismiss)
-                    }
-                }
-            },
+            snackbarHost = {},
             contentWindowInsets = routeContentInsets,
-            bottomBar = {
-                if (navigation.isAtRoot) {
-                    val selectedTab = destinations.firstOrNull { it.key == navigation.active }?.tab
-                        ?: SakuBottomTab.DETAIL
-                    SakuBottomBar(
-                        selectedTab = selectedTab,
-                        onTabSelected = { tab ->
-                            viewModel.entrySaveFeedback.beginInteraction()
-                            destinations.firstOrNull { it.tab == tab }?.let { navigation.active = it.key }
-                        },
-                        onEntryClick = ::launchNewEntry,
-                        entryEnabled = newEntrySeedReady &&
-                            entryLaunchSession == null &&
-                            pendingEntrySaveMotion == null &&
-                            pendingEntryReturnMotion == null,
-                        modifier = Modifier.onGloballyPositioned { coordinates ->
-                            pendingEntryReturnMotion?.let { pending ->
-                                if (navigation.isAtRoot && coordinates.size.width > 0 && coordinates.size.height > 0) {
-                                    entryReturnBottomBarReadySession = pending.sessionId
-                                }
-                            }
-                        },
-                    )
-                }
-            },
         ) { padding ->
             KeepAliveTabs(
                 entries = navigation.entries(provider),
@@ -547,6 +543,46 @@ fun CaibApp(
                         }
                     ),
             )
+        }
+
+        }
+
+        // Overlay only: root pages retain their full system-safe viewport. Their lazy
+        // content padding lets the last item scroll clear without clipping earlier items.
+        if (navigation.isAtRoot) {
+            val selectedTab = destinations.firstOrNull { it.key == navigation.active }?.tab
+                ?: SakuBottomTab.DETAIL
+            SakuBottomBar(
+                selectedTab = selectedTab,
+                onTabSelected = { tab ->
+                    viewModel.entrySaveFeedback.beginInteraction()
+                    destinations.firstOrNull { it.tab == tab }?.let { navigation.active = it.key }
+                },
+                onEntryClick = ::launchNewEntry,
+                entryEnabled = newEntrySeedReady && !entryMotionActive,
+                modifier = Modifier.align(Alignment.BottomCenter)
+                    .then(if (entryMotionActive) Modifier.semantics { hideFromAccessibility() } else Modifier)
+                    .onGloballyPositioned { coordinates ->
+                        pendingEntryReturnMotion?.let { pending ->
+                            if (navigation.isAtRoot && coordinates.size.width > 0 && coordinates.size.height > 0) {
+                                entryReturnBottomBarReadySession = pending.sessionId
+                            }
+                        }
+                    },
+            )
+        }
+
+        Column(
+            Modifier.align(Alignment.BottomCenter)
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(bottom = if (navigation.isAtRoot) SakuDockLayoutTokens.Height else 0.dp),
+        ) {
+            CaibSnackbarHost(snackbar)
+            if (!editing && !importantMessageVisible) {
+                saveConfirmation?.let { confirmation ->
+                    EntrySaveSnackbar(confirmation, viewModel.entrySaveFeedback::dismiss)
+                }
+            }
         }
 
         entryLaunchSession?.let { sessionId ->

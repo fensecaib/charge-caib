@@ -14,12 +14,12 @@ import androidx.core.view.WindowCompat
 import caib.charge.domain.model.CaibThemeMode
 
 internal val LightColors = lightColorScheme(
-    primary = CaibCyanDeep,
+    primary = CaibCyan,
     onPrimary = CaibInk,
     primaryContainer = CaibCyanSoft,
     onPrimaryContainer = CaibInk,
-    inversePrimary = CaibCyan,
-    secondary = CaibCyan,
+    inversePrimary = CaibCyanDeep,
+    secondary = CaibCyanDeep,
     onSecondary = CaibInk,
     secondaryContainer = CaibCyanSoft,
     onSecondaryContainer = CaibInk,
@@ -33,7 +33,7 @@ internal val LightColors = lightColorScheme(
     onSurface = CaibInk,
     surfaceVariant = CaibPanel,
     onSurfaceVariant = CaibInkSoft,
-    surfaceTint = CaibCyanDeep,
+    surfaceTint = CaibCyan,
     inverseSurface = CaibInk,
     inverseOnSurface = CaibBackground,
     outline = CaibInkSoft,
@@ -107,8 +107,8 @@ private object ColorTokens {
     val yellowSoft = androidx.compose.ui.graphics.Color(0xFFFFF9E6)
     val lightErrorContainer = Color(0xFFFFE9ED)
     val lightSurfaceDim = Color(0xFFDDEAF0)
-    val lightSurfaceHigh = Color(0xFFF2F8FA)
-    val lightSurfaceHighest = Color(0xFFEAF3F7)
+    val lightSurfaceHigh = Color(0xFFF4F8FA)
+    val lightSurfaceHighest = Color(0xFFD8EEF5)
 }
 
 @Composable

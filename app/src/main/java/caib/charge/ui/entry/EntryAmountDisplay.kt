@@ -1,5 +1,15 @@
 package caib.charge.ui.entry
 
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.InterceptPlatformTextInput
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.awaitCancellation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
@@ -68,4 +78,39 @@ internal fun EntryAmountStatus(
             else MaterialTheme.colorScheme.onSurfaceVariant,
         maxLines = 1,
     )
+}
+
+/** Suppress the platform input session even on repeated taps or selection-handle gestures. */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+internal fun EditableAmountExpression(
+    value: TextFieldValue,
+    onValueChange: (TextFieldValue) -> Unit,
+    enabled: Boolean,
+    focusRequester: FocusRequester,
+) {
+    InterceptPlatformTextInput(interceptor = { _, _ -> awaitCancellation() }) {
+        BasicTextField(
+            value = value,
+            onValueChange = { next ->
+                if (next.text.length <= 48 && next.text.all { it in "0123456789.+-" }) {
+                    onValueChange(next)
+                }
+            },
+            enabled = enabled,
+            singleLine = true,
+            textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+            cursorBrush = SolidColor(MaterialTheme.colorScheme.onSurface),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .focusRequester(focusRequester)
+                .testTag("entry_amount_editor")
+                .semantics { contentDescription = "编辑金额公式，使用内置键盘" },
+            decorationBox = { inner ->
+                androidx.compose.foundation.layout.Box(
+                    Modifier.heightIn(min = 48.dp),
+                    contentAlignment = androidx.compose.ui.Alignment.CenterStart,
+                ) { inner() }
+            },
+        )
+    }
 }
