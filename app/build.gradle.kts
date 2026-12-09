@@ -14,8 +14,8 @@ android {
         applicationId = "caib.charge"
         minSdk = 31
         targetSdk = 36
-        versionCode = 11
-        versionName = "1.1.9"
+        versionCode = 12
+        versionName = "1.2.1"
         testInstrumentationRunner = "caib.charge.CaibTestRunner"
 
         vectorDrawables.useSupportLibrary = true

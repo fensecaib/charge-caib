@@ -182,7 +182,7 @@ object SubscriptionRules {
             val statusOrder = a.status.ordinal.compareTo(b.status.ordinal)
             if (statusOrder != 0) statusOrder else {
                 val dateOrder = when (a.status) {
-                    SubscriptionStatus.ACTIVE -> compareValues(a.currentPeriod?.endDate, b.currentPeriod?.endDate)
+                    SubscriptionStatus.ACTIVE -> compareValues(a.lastEnd, b.lastEnd)
                     SubscriptionStatus.UPCOMING -> compareValues(a.currentPeriod?.startDate, b.currentPeriod?.startDate)
                     SubscriptionStatus.EXPIRED -> compareValues(b.lastEnd, a.lastEnd)
                     SubscriptionStatus.STOPPED -> 0

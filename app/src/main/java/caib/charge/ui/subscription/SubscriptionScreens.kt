@@ -91,14 +91,23 @@ fun SubscriptionListScreen(
     filter: SubscriptionFilter = SubscriptionFilter.ALL,
     inspections: Map<Long, SubscriptionInspection>? = null,
     active: Boolean = true,
+    onEditColor: ((Long) -> Unit)? = null,
+    colorEditingEnabled: Boolean = true,
 ) {
     var filterOpen by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(active) { if (!active) filterOpen = false }
+    var revealedId by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(active, colorEditingEnabled, filter) {
+        if (!active) filterOpen = false
+        revealedId = null
+    }
     val inspected = remember(projects, today, inspections) {
         inspections ?: projects.associate { it.id to SubscriptionRules.inspect(it, today) }
     }
     val visible = remember(projects, inspected, filter) { projects.filter { filter.status == null || inspected[it.id]?.status == filter.status } }
     val listState = rememberSubscriptionListState(active)
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.isScrollInProgress }.collect { if (it) revealedId = null }
+    }
     var lastFilterName by rememberSaveable { mutableStateOf(filter.name) }
     LaunchedEffect(filter) {
         if (lastFilterName != filter.name) {
@@ -221,7 +230,24 @@ fun SubscriptionListScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 items(visible, key = { it.id }, contentType = { "subscription" }) { project ->
-                    SubscriptionListCard(project, requireNotNull(inspected[project.id]), onClick = { onOpen(project.id) }, Modifier.animateItem())
+                    val info = requireNotNull(inspected[project.id])
+                    if (onEditColor == null) {
+                        SubscriptionListCard(project, info, onClick = { onOpen(project.id) }, Modifier.animateItem())
+                    } else {
+                        SwipeableSubscriptionCard(
+                            project = project, info = info,
+                            enabled = active && colorEditingEnabled,
+                            isRevealed = revealedId == project.id,
+                            onReveal = { revealedId = project.id },
+                            onClose = { if (revealedId == project.id) revealedId = null },
+                            onOpen = { onOpen(project.id) },
+                            onEditColor = {
+                                revealedId = null
+                                onEditColor(project.id)
+                            },
+                            modifier = Modifier.animateItem(),
+                        )
+                    }
                 }
             }
         }
@@ -240,7 +266,7 @@ internal fun SubscriptionListCard(project: SubscriptionProject, info: Subscripti
     ) {
         Column(Modifier.padding(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SubscriptionAppearanceMark(project.name, project.appearance, quiet)
+                SubscriptionAppearanceMark(project.name, project.appearance)
                 Column(Modifier.weight(1f)) {
                     Text(project.name, color = content, fontSize = 14.sp, lineHeight = 19.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
@@ -250,24 +276,37 @@ internal fun SubscriptionListCard(project: SubscriptionProject, info: Subscripti
                     )
                 }
                 Column(horizontalAlignment = Alignment.End) {
-                    Text(remainingHeadline(info), fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold, color = content)
-                    Text(remainingCaption(info), fontSize = 10.sp, lineHeight = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("${info.remainingSubscribedDays} 天", fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold, color = content)
+                    Text(overviewRemainingCaption(info), fontSize = 10.sp, lineHeight = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            Spacer(Modifier.height(if (multiplePeriods) 5.dp else 7.dp))
-            SubscriptionProgress(info, project)
-            Spacer(Modifier.height(if (multiplePeriods) 3.dp else 5.dp))
+            Spacer(Modifier.height(5.dp))
+            if (info.remainingSubscribedDays > 0L) {
+                SubscriptionProgress(info, project, overview = true)
+                Spacer(Modifier.height(4.dp))
+            }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                val periodLabel = if (multiplePeriods) "第 ${info.currentIndex} 期 · " else ""
-                Text("$periodLabel${subscriptionDate(period.startDate)} — ${subscriptionDate(period.endDate)}", Modifier.weight(1f), fontSize = 10.sp, lineHeight = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val finalEnd = info.lastEnd?.takeIf { multiplePeriods && info.remainingSubscribedDays > 0L }
+                val dates = if (finalEnd != null) "最终到期 ${subscriptionDate(finalEnd)}"
+                else "${subscriptionDate(period.startDate)} — ${subscriptionDate(period.endDate)}"
+                Text(dates, Modifier.weight(1f), fontSize = 10.sp, lineHeight = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val feePeriod = if (multiplePeriods) "第 ${info.currentIndex} 期 · " else ""
                 Text(
-                    subscriptionMoney(period.amountCents),
+                    feePeriod + subscriptionMoney(period.amountCents),
                     modifier = Modifier.widthIn(max = with(LocalDensity.current) { 130.sp.toDp() }),
                     textAlign = TextAlign.End, fontSize = 10.5.sp, lineHeight = 14.sp, color = content,
                 )
             }
         }
     }
+}
+
+private fun overviewRemainingCaption(info: SubscriptionInspection): String = when {
+    info.status == SubscriptionStatus.STOPPED && info.remainingSubscribedDays == 0L -> "已停续"
+    info.status == SubscriptionStatus.STOPPED -> "总剩余 · 停续"
+    info.temporalStatus == SubscriptionStatus.EXPIRED -> "已到期"
+    info.temporalStatus == SubscriptionStatus.UPCOMING -> "总剩余 · 待开始"
+    else -> "总剩余"
 }
 
 private fun remainingHeadline(info: SubscriptionInspection): String = when (info.temporalStatus) {
@@ -374,7 +413,7 @@ private fun SubscriptionCurrentSummary(project: SubscriptionProject, info: Subsc
     SakuCard(Modifier.fillMaxWidth(), containerColor = MaterialTheme.colorScheme.primaryContainer) {
         Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                SubscriptionAppearanceMark(project.name, project.appearance, info.status == SubscriptionStatus.STOPPED || info.status == SubscriptionStatus.EXPIRED)
+                SubscriptionAppearanceMark(project.name, project.appearance)
                 Column(Modifier.weight(1f)) {
                     Text(project.name, fontSize = 16.sp, lineHeight = 21.5.sp, fontWeight = FontWeight.SemiBold)
                     Text(info.status.displayName, fontSize = 10.5.sp, lineHeight = 14.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)

@@ -77,7 +77,7 @@ fun SubscriptionRoute(
                         minimumRevisions.remove(event.projectId)
                     } else minimumRevisions[event.projectId] = maxOf(minimumRevisions[event.projectId] ?: 0L, event.expectedRevision)
                     editorSnapshot = null
-                    screen = "detail"
+                    screen = if (event.returnToList) "list" else "detail"
                 }
                 is SubscriptionEvent.Deleted -> {
                     if (selectedId == event.projectId) { selectedId = null; screen = "list" }
@@ -93,7 +93,7 @@ fun SubscriptionRoute(
         }
     }
     LaunchedEffect(error, screen) {
-        if (screen != "editor" && screen != "appearance" && error != null) {
+        if (screen != "editor" && screen != "appearance" && screen != "quick-color" && error != null) {
             snackbar.showSnackbar(requireNotNull(error))
             viewModel.clearError()
         }
@@ -115,7 +115,7 @@ fun SubscriptionRoute(
         viewModel.clearError()
         if (screen == "detail") screen = "list" else onBack()
     }
-    BackHandler(enabled = screen != "editor" && screen != "appearance") { internalBack() }
+    BackHandler(enabled = screen != "editor" && screen != "appearance" && screen != "quick-color") { internalBack() }
 
     Box(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Column(Modifier.fillMaxSize()) {
@@ -128,7 +128,8 @@ fun SubscriptionRoute(
                 // The cache is bounded: one list plus the most recently selected project.
                 // Saved state still owns scroll restoration after eviction/recreation; retaining
                 // the nodes avoids reconstructing the visible text/Lazy items on every return.
-                if (loaded) SubscriptionPaneHost(screen == "list", Modifier.testTag("subscription-list-pane")) {
+                val showList = screen == "list" || screen == "quick-color"
+                if (loaded) SubscriptionPaneHost(showList, Modifier.testTag("subscription-list-pane")) {
                     screenStates.SaveableStateProvider("list") {
                         SubscriptionListScreen(
                             projects = projects, today = today, filter = SubscriptionFilter.valueOf(filterName),
@@ -136,7 +137,21 @@ fun SubscriptionRoute(
                             onOpen = { if (screen == "list" && !busy) { selectedId = it; screen = "detail" } },
                             onNew = { if (screen == "list") openEditor(SubscriptionEditorMode.NEW) },
                             onBack = { if (screen == "list" && !busy) onBack() },
-                            inspections = overview.inspections, active = screen == "list",
+                            inspections = overview.inspections, active = showList,
+                            onEditColor = { id ->
+                                val project = latestProjects.firstOrNull { it.id == id }
+                                if (screen == "list" && !busy && project != null &&
+                                    project.revision >= (minimumRevisions[id] ?: 0L)
+                                ) {
+                                    viewModel.clearError()
+                                    selectedId = id
+                                    editorSnapshot = project
+                                    editorRevision = project.revision
+                                    editorSession += 1
+                                    screen = "quick-color"
+                                }
+                            },
+                            colorEditingEnabled = screen == "list" && !busy,
                         )
                     }
                 }
@@ -211,6 +226,25 @@ fun SubscriptionRoute(
                                 onClick = null,
                             )
                         }
+                    }
+                    screen == "quick-color" && editorProject != null -> key("quick-color:$editorSession") {
+                        val snapshot = editorProject
+                        val session = editorSession
+                        SubscriptionQuickColorDialog(
+                            project = snapshot, busy = busy, error = error,
+                            onClose = {
+                                if (screen == "quick-color" && session == editorSession && !busy) {
+                                    viewModel.clearError()
+                                    screen = "list"
+                                    editorSnapshot = null
+                                }
+                            },
+                            onSave = {
+                                if (screen == "quick-color" && session == editorSession) {
+                                    viewModel.updateAppearance(snapshot, it, returnToList = true)
+                                }
+                            },
+                        )
                     }
                     screen == "list" && loaded -> Unit
                     screen == "detail" && detailReady -> Unit

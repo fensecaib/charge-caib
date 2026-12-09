@@ -89,6 +89,8 @@ data class SubscriptionInspection(
     val recordedTotalCents: Long?,
     val recordedFeeCount: Int,
 ) {
+    /** Coverage still available across recorded periods. Waiting days and gaps are not coverage. */
+    val remainingSubscribedDays: Long get() = (subscribedDays - elapsedSubscribedDays).coerceAtLeast(0L)
     val gapDays: Long get() = (totalDays - subscribedDays).coerceAtLeast(0L)
     val activePeriodIndex: Int get() = if (temporalStatus == SubscriptionStatus.ACTIVE) currentIndex - 1 else -1
     val completedCount: Int get() = (timelinePeriods.size - queuedCount - (if (activePeriodIndex >= 0) 1 else 0)).coerceAtLeast(0)

@@ -49,6 +49,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -59,7 +60,9 @@ import caib.charge.ui.components.CaibTextButton
 import caib.charge.ui.components.SakuCtaButton
 import caib.charge.ui.components.SakuTopBar
 import caib.charge.ui.theme.DarkColors
+import caib.charge.ui.theme.DarkSubscriptionIconInks
 import caib.charge.ui.theme.LightColors
+import caib.charge.ui.theme.LightSubscriptionIconInks
 import caib.charge.ui.theme.caibCategoryColor
 import caib.charge.ui.theme.caibIsDark
 import java.util.Locale
@@ -93,7 +96,6 @@ private val subscriptionColorNames = listOf("青色", "黄色", "珊瑚", "绿�
 
 @Immutable
 internal data class SubscriptionAppearanceColors(
-    val accent: Color,
     val container: Color,
     val glyph: Color,
     val progress: Color,
@@ -108,7 +110,8 @@ private fun contrast(first: Color, second: Color): Float {
 
 private fun appearancePalette(scheme: ColorScheme): List<SubscriptionAppearanceColors> = List(8) { key ->
     val accent = scheme.caibCategoryColor(key)
-    val container = accent.copy(alpha = if (scheme.caibIsDark) .12f else .22f).compositeOver(scheme.surface)
+    val ink = (if (scheme.caibIsDark) DarkSubscriptionIconInks else LightSubscriptionIconInks)[key]
+    val container = ink.copy(alpha = if (scheme.caibIsDark) .21f else .13f).compositeOver(scheme.surface)
     // The list and detail share this explicit opaque track. Check both surrounding
     // surfaces as well, so a near-complete bar remains distinguishable on either card.
     val backgrounds = listOf(scheme.surfaceVariant, scheme.surface, scheme.primaryContainer)
@@ -118,9 +121,7 @@ private fun appearancePalette(scheme: ColorScheme): List<SubscriptionAppearanceC
         }
     }
     SubscriptionAppearanceColors(
-        accent = accent, container = container,
-        glyph = if (scheme.caibIsDark) accent else scheme.onSurface,
-        progress = progress, track = scheme.surfaceVariant,
+        container = container, glyph = ink, progress = progress, track = scheme.surfaceVariant,
     )
 }
 
@@ -137,10 +138,8 @@ internal fun rememberSubscriptionAppearanceColors(
     val scheme = MaterialTheme.colorScheme
     val key = appearance.colorKey.takeIf { it in 0..7 } ?: 0
     return remember(scheme, key, quiet) {
-        if (quiet) SubscriptionAppearanceColors(
-            accent = scheme.onSurfaceVariant, container = scheme.surfaceVariant,
-            glyph = scheme.onSurfaceVariant, progress = scheme.onSurfaceVariant, track = scheme.surfaceVariant,
-        ) else (if (scheme.caibIsDark) darkAppearancePalette else lightAppearancePalette)[key]
+        val colors = (if (scheme.caibIsDark) darkAppearancePalette else lightAppearancePalette)[key]
+        if (quiet) colors.copy(progress = scheme.onSurfaceVariant) else colors
     }
 }
 
@@ -152,15 +151,15 @@ private fun firstSubscriptionLetter(name: String): String = name.codePoints().fi
 internal fun SubscriptionAppearanceMark(
     name: String,
     appearance: SubscriptionAppearance,
-    quiet: Boolean,
     modifier: Modifier = Modifier,
     size: Dp = 32.dp,
 ) {
-    val colors = rememberSubscriptionAppearanceColors(appearance, quiet)
+    val colors = rememberSubscriptionAppearanceColors(appearance)
     val option = SubscriptionIconOptions.firstOrNull { it.key == appearance.iconKey } ?: SubscriptionIconOptions.first()
     Surface(
         modifier = modifier.size(size).clearAndSetSemantics {},
         color = colors.container, contentColor = colors.glyph, shape = RoundedCornerShape(8.dp),
+        border = BorderStroke(1.dp, colors.glyph.copy(alpha = .32f)),
     ) {
         Box(contentAlignment = Alignment.Center) {
             if (option.image == null) Text(
@@ -235,30 +234,7 @@ internal fun SubscriptionAppearanceEditor(
                 }
             }
             AppearanceHeading("识别色")
-            subscriptionColorNames.withIndex().chunked(4).forEach { options ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    options.forEach { (key, name) ->
-                        val colors = rememberSubscriptionAppearanceColors(SubscriptionAppearance(colorKey = key))
-                        AppearanceChoice(
-                            selected = colorKey == key, enabled = !busy,
-                            description = "识别色：$name", onClick = { colorKey = key },
-                            modifier = Modifier.weight(1f).heightIn(min = 56.dp).testTag("subscription-appearance-color-$key"),
-                        ) {
-                            Row(
-                                Modifier.padding(horizontal = 5.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Surface(
-                                    Modifier.size(20.dp), shape = CircleShape, color = colors.accent,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                                ) {}
-                                Text(name, fontSize = 11.sp, lineHeight = 15.sp, color = MaterialTheme.colorScheme.onSurface)
-                            }
-                        }
-                    }
-                }
-            }
+            SubscriptionColorChoices(colorKey, !busy) { colorKey = it }
             if (error != null) Text(
                 error, color = subscriptionErrorContentColor(), style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }
@@ -288,6 +264,79 @@ internal fun SubscriptionAppearanceEditor(
         confirmButton = { CaibTextButton(onClick = { if (!busy) { discard = false; onBack() } }, enabled = !busy) { Text("放弃修改") } },
         dismissButton = { CaibTextButton(onClick = { discard = false }, enabled = !busy) { Text("继续编辑") } },
     )
+}
+
+/** A list shortcut edits only the color key, leaving the icon and other project fields alone. */
+@Composable
+internal fun SubscriptionQuickColorDialog(
+    project: SubscriptionProject,
+    busy: Boolean,
+    error: String?,
+    onClose: () -> Unit,
+    onSave: (SubscriptionAppearance) -> Unit,
+) {
+    val initial = remember(project.id) { SubscriptionRules.normalizeAppearance(project.appearance) }
+    var colorKey by rememberSaveable(project.id) { mutableIntStateOf(initial.colorKey) }
+    val draft = initial.copy(colorKey = colorKey)
+    AlertDialog(
+        onDismissRequest = { if (!busy) onClose() },
+        modifier = Modifier.testTag("subscription-quick-color-dialog"),
+        shape = RoundedCornerShape(10.dp),
+        title = { Text("编辑图标色") },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SubscriptionAppearanceMark(project.name, draft, size = 40.dp)
+                    Text(project.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+                SubscriptionColorChoices(colorKey, !busy) { colorKey = it }
+                if (error != null) {
+                    Text(error, color = subscriptionErrorContentColor(),
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                }
+            }
+        },
+        confirmButton = {
+            CaibTextButton(
+                onClick = { onSave(draft) }, enabled = !busy && colorKey != initial.colorKey,
+                modifier = Modifier.heightIn(min = 48.dp).testTag("subscription-quick-color-save"),
+            ) { Text(if (busy) "保存中…" else "保存") }
+        },
+        dismissButton = {
+            CaibTextButton(onClick = onClose, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("取消")
+            }
+        },
+    )
+}
+
+@Composable
+private fun SubscriptionColorChoices(selectedColor: Int, enabled: Boolean, onSelect: (Int) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        subscriptionColorNames.withIndex().chunked(4).forEach { options ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                options.forEach { (key, name) ->
+                    val colors = rememberSubscriptionAppearanceColors(SubscriptionAppearance(colorKey = key))
+                    AppearanceChoice(
+                        selected = selectedColor == key, enabled = enabled,
+                        description = "识别色：$name", onClick = { onSelect(key) },
+                        modifier = Modifier.weight(1f).heightIn(min = 56.dp).testTag("subscription-appearance-color-$key"),
+                    ) {
+                        Column(
+                            Modifier.padding(top = 6.dp, bottom = 4.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Surface(Modifier.size(17.dp), shape = CircleShape, color = colors.glyph) {}
+                            Text(name, fontSize = 11.sp, lineHeight = 15.sp, color = MaterialTheme.colorScheme.onSurface)
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable

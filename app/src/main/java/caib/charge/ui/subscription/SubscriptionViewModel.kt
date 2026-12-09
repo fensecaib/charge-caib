@@ -42,7 +42,7 @@ data class SubscriptionEditorInput(
 )
 
 sealed interface SubscriptionEvent {
-    data class Saved(val projectId: Long, val expectedRevision: Long = 0) : SubscriptionEvent
+    data class Saved(val projectId: Long, val expectedRevision: Long = 0, val returnToList: Boolean = false) : SubscriptionEvent
     data class Deleted(val projectId: Long) : SubscriptionEvent
 }
 
@@ -146,9 +146,9 @@ class SubscriptionViewModel @Inject constructor(
         eventChannel.send(SubscriptionEvent.Saved(project.id, project.revision + 1))
     }
 
-    fun updateAppearance(project: SubscriptionProject, appearance: SubscriptionAppearance) = mutate {
+    fun updateAppearance(project: SubscriptionProject, appearance: SubscriptionAppearance, returnToList: Boolean = false) = mutate {
         repository.updateAppearance(project.id, project.revision, appearance)
-        eventChannel.send(SubscriptionEvent.Saved(project.id, project.revision + 1))
+        eventChannel.send(SubscriptionEvent.Saved(project.id, project.revision + 1, returnToList))
     }
 
     fun deletePeriod(project: SubscriptionProject, periodId: Long) = mutate {

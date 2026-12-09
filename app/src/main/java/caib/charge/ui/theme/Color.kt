@@ -82,6 +82,17 @@ internal val DarkCategoryPalette = listOf(
     Color(0xFFBA9DB2),
 )
 
+/** Muted identity inks, ordered by the eight existing stored subscription color keys. */
+internal val LightSubscriptionIconInks = listOf(
+    Color(0xFF246477), Color(0xFF6E541F), Color(0xFF8A4544), Color(0xFF31674D),
+    Color(0xFF604E80), Color(0xFF814D2C), Color(0xFF3B5A8B), Color(0xFF874668),
+)
+
+internal val DarkSubscriptionIconInks = listOf(
+    Color(0xFF91C2CE), Color(0xFFD0B474), Color(0xFFD39F96), Color(0xFF91BEA0),
+    Color(0xFFB8AAD4), Color(0xFFD1A77E), Color(0xFF9EBADE), Color(0xFFCA9FB8),
+)
+
 internal val ColorScheme.caibIsDark: Boolean get() = background == CaibDarkBackground
 
 internal fun ColorScheme.caibCategoryColor(key: Int): Color {

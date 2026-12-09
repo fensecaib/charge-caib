@@ -54,29 +54,45 @@ internal fun subscriptionTotalDuration(info: SubscriptionInspection): String =
     "总时长 ${info.subscribedDays} 天 · ${info.timelinePeriods.size} 期"
 
 @Composable
-internal fun SubscriptionProgress(info: SubscriptionInspection, project: SubscriptionProject) {
+internal fun SubscriptionProgress(
+    info: SubscriptionInspection,
+    project: SubscriptionProject,
+    overview: Boolean = false,
+) {
+    val firstIndex = if (overview) info.completedCount else 0
+    val periodCount = info.timelinePeriods.size - firstIndex
+    if (periodCount == 0) return
     val quiet = info.status == SubscriptionStatus.STOPPED || info.status == SubscriptionStatus.EXPIRED
     val colors = rememberSubscriptionAppearanceColors(project.appearance, quiet)
-    if (info.timelinePeriods.size == 1) {
+    if (periodCount == 1) {
         val value = rememberPeriodProgress(project.id, info.currentPeriod?.id, info.progress)
+        val description = if (overview && info.activePeriodIndex < 0) "待开始的周期"
+        else "当前周期已过 ${(info.progress * 100).toInt()}%"
         LinearProgressIndicator(
             progress = { value.value },
-            modifier = Modifier.fillMaxWidth().height(4.dp).semantics {
-                contentDescription = "当前周期已过 ${(info.progress * 100).toInt()}%"
+            modifier = Modifier.fillMaxWidth().height(4.dp).testTag("subscription-period-progress").semantics {
+                contentDescription = description
             },
             color = colors.progress,
             trackColor = colors.track,
             gapSize = 0.dp,
             drawStopIndicator = {},
         )
-    } else if (info.timelinePeriods.size > 1 && info.subscribedDays > 0L) {
+    } else if (info.subscribedDays > 0L) {
         val currentProgress = if (info.activePeriodIndex >= 0) {
             rememberPeriodProgress(project.id, info.currentPeriod?.id, info.progress)
         } else null
         val neutral = MaterialTheme.colorScheme.onSurfaceVariant
+        val origin = info.timelinePeriods[firstIndex].startDay
+        val span = info.totalDays - origin
+        val elapsed = if (!overview) info.elapsedSubscribedDays else if (info.activePeriodIndex >= 0) {
+            val active = info.timelinePeriods[info.activePeriodIndex]
+            active.endDay - active.startDay - info.remainingDays
+        } else 0L
+        val subscribed = if (overview) elapsed + info.remainingSubscribedDays else info.subscribedDays
         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            TimelineTrack(info, colors, neutral, currentProgress)
-            TimelineLegend(info, colors.progress, neutral)
+            TimelineTrack(info, firstIndex, origin, span, elapsed, subscribed, overview, colors, neutral, currentProgress)
+            TimelineLegend(info, firstIndex, span - subscribed, colors.progress, neutral)
         }
     }
 }
@@ -95,21 +111,26 @@ private fun rememberPeriodProgress(projectId: Long, periodId: Long?, target: Flo
 @Composable
 private fun TimelineTrack(
     info: SubscriptionInspection,
+    firstIndex: Int,
+    origin: Long,
+    span: Long,
+    elapsed: Long,
+    subscribed: Long,
+    overview: Boolean,
     colors: SubscriptionAppearanceColors,
     neutral: Color,
     currentProgress: State<Float>?,
 ) {
-    val elapsed = info.elapsedSubscribedDays
-    val subscribed = info.subscribedDays
     Spacer(
         Modifier.fillMaxWidth().height(4.dp).testTag("subscription-timeline")
             .semantics {
-                contentDescription = "订阅总进度，已过 $elapsed 天，共 $subscribed 天"
+                val label = if (overview) "未到期周期进度" else "订阅总进度"
+                contentDescription = "$label，已过 $elapsed 天，共 $subscribed 天"
                 progressBarRangeInfo = ProgressBarRangeInfo(elapsed.toFloat() / subscribed, 0f..1f)
             }
             .drawWithCache {
-                if (info.totalDays <= 0L || size.width <= 0f) return@drawWithCache onDrawBehind { }
-                val pixelsPerDay = size.width / info.totalDays
+                if (span <= 0L || size.width <= 0f) return@drawWithCache onDrawBehind { }
+                val pixelsPerDay = size.width / span
                 val separator = 1.dp.toPx()
                 val completedCount = info.completedCount
                 val activeIndex = info.activePeriodIndex
@@ -120,10 +141,11 @@ private fun TimelineTrack(
                 val activeTrack = Path()
                 var activeBounds: Rect? = null
                 var previousEnd = 0f
-                info.timelinePeriods.forEachIndexed { index, period ->
+                for (index in firstIndex..info.timelinePeriods.lastIndex) {
+                    val period = info.timelinePeriods[index]
                     // Quantization bounds the emitted path geometry by the available physical pixels.
-                    val start = (period.startDay * pixelsPerDay).roundToInt().toFloat()
-                    val end = (period.endDay * pixelsPerDay).roundToInt().toFloat()
+                    val start = ((period.startDay - origin) * pixelsPerDay).roundToInt().toFloat()
+                    val end = ((period.endDay - origin) * pixelsPerDay).roundToInt().toFloat()
                     if (start > previousEnd) {
                         gaps.moveTo(previousEnd, centerY)
                         gaps.lineTo(start, centerY)
@@ -131,7 +153,7 @@ private fun TimelineTrack(
                     previousEnd = end
                     if (end > start) {
                         val inset = if (end - start >= separator * 4) separator else 0f
-                        val left = if (index == 0) start else start + inset
+                        val left = if (index == firstIndex) start else start + inset
                         val right = if (index == info.timelinePeriods.lastIndex) end else end - inset
                         when {
                             index < completedCount -> completed.addPill(left, 0f, right, size.height)
@@ -179,12 +201,13 @@ private enum class TimelineLegendMark { COMPLETED, CURRENT, SCHEDULED, GAP }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TimelineLegend(info: SubscriptionInspection, current: Color, neutral: Color) {
+private fun TimelineLegend(info: SubscriptionInspection, firstIndex: Int, gapDays: Long, current: Color, neutral: Color) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (info.completedCount > 0) LegendItem("已结束 ${info.completedCount} 期", TimelineLegendMark.COMPLETED, neutral)
+        val completed = info.completedCount - firstIndex
+        if (completed > 0) LegendItem("已结束 $completed 期", TimelineLegendMark.COMPLETED, neutral)
         if (info.activePeriodIndex >= 0) LegendItem("第 ${info.currentIndex} 期进行中", TimelineLegendMark.CURRENT, current)
         if (info.queuedCount > 0) LegendItem("待开始 ${info.queuedCount} 期", TimelineLegendMark.SCHEDULED, neutral)
-        if (info.gapDays > 0) LegendItem("空档 ${info.gapDays} 天", TimelineLegendMark.GAP, neutral)
+        if (gapDays > 0) LegendItem("空档 $gapDays 天", TimelineLegendMark.GAP, neutral)
     }
 }
 
